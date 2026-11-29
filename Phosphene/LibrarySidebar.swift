@@ -173,7 +173,7 @@ private struct CollectionRow: View {
                 Text(verbatim: collection.name)
             }
         } icon: {
-            Image(systemName: "rectangle.stack")
+            CollectionCover(url: store.coverURL(of: collection), revision: store.revision)
         }
         .badge(isEditing ? 0 : count)
     }
@@ -181,5 +181,42 @@ private struct CollectionRow: View {
     private func commit() {
         guard isEditing else { return }
         store.renameCollection(collection.id, to: draft)
+    }
+}
+
+/// A collection's icon: its first video's thumbnail, square, like an album in Photos.
+private struct CollectionCover: View {
+    let url: URL?
+    let revision: Int
+
+    @Environment(\.sidebarRowSize) private var rowSize
+    @State private var image: NSImage?
+
+    private var side: CGFloat {
+        switch rowSize {
+        case .small: 16
+        case .large: 24
+        default: 20
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: side, height: side)
+                    .clipShape(RoundedRectangle(cornerRadius: side / 5, style: .continuous))
+            } else {
+                Image(systemName: "rectangle.stack")
+            }
+        }
+        .task(id: ThumbnailKey(url: url, revision: revision)) {
+            image = ThumbnailCache.cached(url)
+            if image == nil {
+                image = await ThumbnailCache.image(at: url)
+            }
+        }
     }
 }

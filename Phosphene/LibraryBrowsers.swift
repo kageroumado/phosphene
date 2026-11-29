@@ -75,7 +75,7 @@ nonisolated enum ThumbnailCache {
 }
 
 /// What a thumbnail load depends on: the file, and the library revision it was read at.
-private struct ThumbnailKey: Equatable {
+struct ThumbnailKey: Equatable {
     let url: URL?
     let revision: Int
 }

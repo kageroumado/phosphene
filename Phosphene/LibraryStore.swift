@@ -22,6 +22,8 @@ final class LibraryStore {
             guard section != oldValue else { return }
             UserDefaults.standard.set(section.rawValue, forKey: LibrarySection.storageKey)
             search = ""
+            videoSelection = []
+            anchor = nil
         }
     }
 
@@ -303,6 +305,14 @@ final class LibraryStore {
     /// The library videos in `collection`, by the IDs the browser shows them under.
     func members(of collection: VideoCollection) -> [String] {
         collection.choices(among: Set(entries.map(\.id)), pairs: pairs.values.compactMap(\.saved))
+    }
+
+    /// The thumbnail of a collection's first video, or of a pair's light video.
+    func coverURL(of collection: VideoCollection) -> URL? {
+        guard let first = members(of: collection).first else { return nil }
+        let pair = pairs[first]
+        let id = pair?.entry(light: true, swapped: pair?.saved?.swapped == true)?.id ?? first
+        return VideoDeploymentService.thumbnailURL(for: id)
     }
 
     private func visibleVideoID(for id: String) -> String {
