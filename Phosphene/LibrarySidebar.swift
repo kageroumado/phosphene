@@ -33,6 +33,9 @@ struct LibrarySidebar: View {
                         Button("New Collection") { store.newCollection() }
                     }
             }
+            .sectionActions {
+                Button("New Collection", systemImage: "plus.circle") { store.newCollection() }
+            }
 
             Section("Wallpaper Engine") {
                 row(Text("All Wallpapers"), symbol: "rectangle.stack", count: counts.wallpapers, tag: .workshopAll)
