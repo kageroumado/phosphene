@@ -146,8 +146,7 @@ final class SurfaceRegistry: Sendable {
             PlaybackStore.post(.videoRemoved(id))
         }
 
-        // Each Shuffle tile re-picks when its pick left the library or its collection,
-        // and its surfaces go when nothing is left for it to play.
+        // Re-pick each Shuffle tile, and drop its surfaces when it has nothing to play.
         let shuffle = ShuffleController.shared
         var shufflePicks = [String: String]()
         for choice in Set(hosted) where isShuffleChoice(choice) {

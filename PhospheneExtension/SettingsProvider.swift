@@ -94,11 +94,8 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
     return remapToRealXPC(viewModels)
 }
 
-/// One group per collection, after the group of every video and in the library's order.
-/// A collection's tiles are the same choices as in the main group, so picking a video
-/// from either selects the same wallpaper. A collection of two or more videos ends with
-/// its own Shuffle tile. A collection with nothing to show gets no group: the host can
-/// cache an empty one (issue #27).
+/// One group per collection, ending in its own Shuffle tile from two videos up. An empty
+/// collection gets no group: the host can cache an empty one (issue #27).
 private func makeCollectionGroups(
     itemsByID: [String: SettingsItem], thumbnailsByID: [String: URL], library: VideoLibrary,
     bundleID: String, contextMenu: ContextMenu,
@@ -287,7 +284,6 @@ enum ShuffleFrequencyID: String, CaseIterable {
 
 /// A "Shuffle" choice modeled on Apple's aerial shuffle tiles: a composite
 /// shuffleImages thumbnail plus a frequency picker in the choice's settings header.
-/// `choice` is Shuffle All's or a collection's; each keeps its own pick and frequency.
 private func makeShuffleItem(
     choice: String, name: String, description: String, bundleID: String, thumbnailURLs: [URL], contextMenu: ContextMenu,
 ) -> SettingsItem {

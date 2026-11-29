@@ -93,7 +93,6 @@ final class PlaybackStore {
         }
     }
 
-    /// Whether `key` shows a Shuffle tile whose pick just changed.
     private func shuffleChanged(for key: SurfaceKey, from previousPicks: [String: String]) -> Bool {
         guard let choice = state.surfaces[key]?.choice, isShuffleChoice(choice) else { return false }
         return state.shufflePicks[choice] != previousPicks[choice]

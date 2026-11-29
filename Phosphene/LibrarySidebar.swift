@@ -48,8 +48,7 @@ struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
-        // One menu for the whole list, so a double-click or Return on a collection renames
-        // it, as in Finder. With no row under the pointer it offers New Collection.
+        // A list-wide menu, so a double-click or Return on a collection renames it.
         .contextMenu(forSelectionType: LibrarySection.self) { sections in
             menu(for: sections.first)
         } primaryAction: { sections in
@@ -140,9 +139,7 @@ struct LibrarySidebar: View {
     }
 }
 
-/// A collection in the sidebar. Its name is edited in place: when the collection is
-/// made, from Rename, or by a double-click or Return on its row. Return or clicking away
-/// keeps the name; Escape keeps the old one.
+/// A collection in the sidebar, whose name is edited in place.
 private struct CollectionRow: View {
     let collection: VideoCollection
     let count: Int

@@ -49,8 +49,7 @@ final class VideoLibrary: Sendable {
         }
     }
 
-    /// The choices a Shuffle tile rotates through: every choice for Shuffle All, the
-    /// collection's for a collection's tile. Empty for any other choice.
+    /// The choices a Shuffle tile rotates through; empty for any other choice.
     func shufflePool(for choice: String) -> [String] {
         let ids = entries.map(\.id)
         if choice == shuffleChoiceID {

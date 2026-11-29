@@ -171,9 +171,8 @@ final class ShuffleController: @unchecked Sendable {
         }
     }
 
-    /// Host asked to skip to the next item (the system shuffle affordance) on the tile
-    /// `choice`, or on every active tile when the request names none. Returns false when
-    /// no such tile is active.
+    /// Host asked to skip to the next item on `choice`'s tile, or on every active tile.
+    /// Returns false when no such tile is active.
     func skip(_ choice: String?) -> Bool {
         let targets: [String] = if let choice, isShuffleChoice(choice) {
             isActive(choice) ? [choice] : []

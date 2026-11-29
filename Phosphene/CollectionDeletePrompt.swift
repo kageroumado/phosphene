@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Confirms deleting a collection. Making and renaming a collection need no prompt: the
-/// sidebar edits the name in place.
+/// Confirms deleting a collection.
 struct CollectionDeletePrompt: ViewModifier {
     @Environment(LibraryStore.self) private var store
 

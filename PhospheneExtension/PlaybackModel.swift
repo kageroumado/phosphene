@@ -16,8 +16,7 @@ nonisolated func shuffledCollectionID(_ choice: String?) -> String? {
     return UUID(uuidString: id) == nil ? nil : id
 }
 
-/// Whether a choice is a Shuffle tile, which plays a video picked for it rather than one
-/// fixed video.
+/// Whether a choice is a Shuffle tile rather than one video.
 nonisolated func isShuffleChoice(_ choice: String?) -> Bool {
     choice == shuffleChoiceID || shuffledCollectionID(choice) != nil
 }
@@ -174,7 +173,6 @@ nonisolated enum PlaybackEvent: Sendable, CustomStringConvertible {
     case displaysAsleepChanged(Bool)
     case prefsLoaded(PlaybackPrefs)
     case powerChanged(PowerState)
-    /// The video a Shuffle tile now plays; nil when it has nothing to play.
     case shufflePicked(String?, choice: String = shuffleChoiceID)
     case videoRemoved(String)
 

@@ -615,9 +615,7 @@ final class LibraryStore {
 
     // MARK: - Collections
 
-    /// Make a collection holding `ids`, in the browser's order, as Photos makes an album:
-    /// an untitled collection at the top of the list, selected, with its name ready to
-    /// type over in the sidebar.
+    /// Make an untitled collection holding `ids` and start editing its name.
     func newCollection(with ids: Set<String> = []) {
         let members = videoRows.map(\.id).filter(ids.contains)
         let collection = VideoCollection(name: untitledCollectionName(), members: members)
@@ -646,8 +644,7 @@ final class LibraryStore {
         changeCollections { $0.add(ordered.isEmpty ? Array(ids) : ordered, to: id) }
     }
 
-    /// Take `ids` out of the collection shown, or the selected videos. The videos stay in
-    /// the library.
+    /// Take `ids`, or the selected videos, out of the collection shown.
     func removeFromCollection(_ ids: Set<String>? = nil) {
         guard case let .collection(id) = section else { return }
         let ids = ids ?? videoSelection
@@ -666,8 +663,7 @@ final class LibraryStore {
         return "\(base) \(number)"
     }
 
-    /// Save a change to the collections and show it at once, ahead of the reload the
-    /// change notification brings. False when the change could not be saved.
+    /// Save a change and show it at once, ahead of the reload it brings.
     @discardableResult
     private func changeCollections(_ change: (inout [VideoCollection]) -> Void) -> Bool {
         let directory = VideoDeploymentService.videosFolderURL

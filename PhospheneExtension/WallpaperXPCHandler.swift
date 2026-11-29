@@ -919,8 +919,7 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
         reply(Self.shuffleChoice(forWallpaperID: id).map(shuffle.isActive) ?? shuffle.isActive, nil)
     }
 
-    /// The Shuffle tile a WallpaperID's surface shows; nil when the ID names no surface
-    /// of ours or its surface shows one video.
+    /// The Shuffle tile a WallpaperID's surface shows, if any.
     private static func shuffleChoice(forWallpaperID id: Any?) -> String? {
         let registry = SurfaceRegistry.shared
         guard let uuid = extractWallpaperUUID(fromID: id), let key = registry.key(forWallpaperID: uuid),

@@ -1,9 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One library video dragged inside the library window, to drop on a collection in the
-/// sidebar. A drag of several selected videos carries one item per video, so the system
-/// draws the drag as a stack with a count, as in Finder.
+/// A library video dragged onto a collection in the sidebar.
 nonisolated struct LibraryVideoItem: Codable, Identifiable, Transferable {
     static let contentType = UTType(exportedAs: "glass.kagerou.phosphene.library-video")
 
@@ -15,14 +13,12 @@ nonisolated struct LibraryVideoItem: Codable, Identifiable, Transferable {
 }
 
 extension View {
-    /// Make the grid's video tiles a drag container: dragging a selected tile drags the
-    /// whole selection. Wallpaper Engine downloads are left alone.
+    /// Let a drag of a selected video tile carry the whole selection.
     func libraryVideoDragContainer(selection: Set<String>, order: [String], enabled: Bool) -> some View {
         modifier(LibraryVideoDragContainer(selection: selection, order: order, enabled: enabled))
     }
 
-    /// Clear the sidebar's drop target when a drag of library videos ends, wherever it
-    /// was dropped or cancelled.
+    /// Clear the sidebar's drop target when a drag ends.
     func clearsCollectionDropTarget(_ store: LibraryStore) -> some View {
         onDragSessionUpdated { session in
             switch session.phase {
@@ -32,7 +28,6 @@ extension View {
         }
     }
 
-    /// One tile of a ``libraryVideoDragContainer(selection:order:enabled:)``.
     func libraryVideoDragItem(_ id: String, enabled: Bool) -> some View {
         modifier(LibraryVideoDragItem(id: id, enabled: enabled))
     }
@@ -68,17 +63,14 @@ private struct LibraryVideoDragItem: ViewModifier {
 }
 
 extension View {
-    /// Add the videos dropped on this sidebar row to the collection `id`.
+    /// Add videos dropped on the row to the collection `id`.
     func collectionDropTarget(_ id: String, store: LibraryStore) -> some View {
         modifier(CollectionDropTarget(id: id, store: store))
     }
 }
 
-/// While a drag is over the row it takes the list's selection look. The list draws that
-/// look by itself only for a drag in the row's margins; over the row's content the drag
-/// goes to SwiftUI, which reports it here and draws nothing. One target is kept for the
-/// whole sidebar: a drag that moves from the content into the margins leaves without an
-/// exit report, so the next row's entry, the drop or the end of the drag clears it.
+/// The list highlights a drop target only in a row's margins, so the row draws the same
+/// look while a drag is over its content.
 private struct CollectionDropTarget: ViewModifier {
     let id: String
     let store: LibraryStore
@@ -88,8 +80,7 @@ private struct CollectionDropTarget: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        // One structure whether targeted or not: a branch would replace the drop target
-        // in the middle of the drag.
+        // No branch on `isTargeted`: it would replace the drop target mid-drag.
         content
             .dropDestination(for: LibraryVideoItem.self) { items, _ in
                 // SwiftUI reports no exit after a drop it accepted.

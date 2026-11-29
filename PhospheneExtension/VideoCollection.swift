@@ -1,8 +1,6 @@
 import Foundation
 
-/// A named set of library choices. Each collection with a video in it is its own group in
-/// System Settings › Wallpaper, beside the group of every video. A video can be in any
-/// number of collections; a pair belongs by its owner's ID, the ID of its choice.
+/// A named set of library videos, published as its own group in System Settings.
 nonisolated struct VideoCollection: Codable, Equatable, Identifiable, Sendable {
     let id: String
     var name: String
@@ -17,16 +15,14 @@ nonisolated struct VideoCollection: Codable, Equatable, Identifiable, Sendable {
 
     static let fileName = ".collections.json"
 
-    /// The collections in `directory`, in sidebar order. A missing or corrupt file reads
-    /// as none, so a hand-edited file can hide collections but never break the library.
+    /// The collections in `directory`; a missing or corrupt file reads as none.
     static func read(in directory: URL) -> [Self] {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent(fileName)),
               let collections = try? JSONDecoder().decode([Self].self, from: data) else { return [] }
         return sanitized(collections)
     }
 
-    /// Change the collections under the library lock, so an edit from the app cannot
-    /// interleave with another one.
+    /// Change the collections under the library lock.
     static func update(in directory: URL, _ change: (inout [Self]) throws -> Void) throws {
         try AppearancePair.withLibraryLock(in: directory) {
             var collections = read(in: directory)
@@ -36,8 +32,7 @@ nonisolated struct VideoCollection: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    /// Drop malformed IDs and repeats: a collection ID becomes part of a System Settings
-    /// group ID, and a member ID is looked up as a library entry.
+    /// Drop malformed and repeated IDs.
     static func sanitized(_ collections: [Self]) -> [Self] {
         var seen = Set<String>()
         return collections.compactMap { collection in
@@ -65,10 +60,8 @@ extension [VideoCollection] {
 }
 
 extension VideoCollection {
-    /// The members as choice IDs, in order: a pair member stands for its pair's choice,
-    /// so a pair stays in its collections whichever member is left to show it. Members
-    /// that are no longer in the library are skipped rather than removed, which keeps
-    /// deletion code from having to know about collections.
+    /// The members as choice IDs, in order. A pair member stands for its pair's choice,
+    /// and members no longer in the library are skipped.
     func choices(among choiceIDs: Set<String>, pairs: [AppearancePair]) -> [String] {
         var seen = Set<String>()
         return members.compactMap { member in
