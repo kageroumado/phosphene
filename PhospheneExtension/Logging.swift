@@ -128,6 +128,8 @@ func extensionLog(_ message: String) {
             try? data.write(to: logURL, options: .atomic)
             return
         }
-        current.write(data)
+        // Never the legacy `write(_:)`: it raises an Objective-C exception when the write fails
+        // (an iCloud-evicted log file), which Swift cannot catch and which kills the extension.
+        try? current.write(contentsOf: data)
     }
 }
