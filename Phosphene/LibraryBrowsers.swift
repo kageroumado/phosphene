@@ -196,7 +196,7 @@ struct VideoBrowser: View {
 
     private var table: some View {
         @Bindable var store = store
-        return Table(rows, selection: $store.videoSelection, sortOrder: $store.videoSort) {
+        return Table(of: VideoRow.self, selection: $store.videoSelection, sortOrder: $store.videoSort) {
             TableColumn("Name", value: \.name) { row in
                 HStack(spacing: 8) {
                     if let pair = store.pairs[row.id] {
@@ -251,7 +251,13 @@ struct VideoBrowser: View {
                     .monospacedDigit()
             }
             .width(min: ColumnWidth.date, ideal: ColumnWidth.date, max: ColumnWidth.date * 2)
+        } rows: {
+            ForEach(rows) { row in
+                TableRow(row)
+                    .draggable(LibraryVideoItem(id: row.id))
+            }
         }
+        .clearsCollectionDropTarget(store)
         .tableStyle(.inset(alternatesRowBackgrounds: true))
         .contextMenu(forSelectionType: String.self) { ids in
             LibraryItemMenu(ids: ids)
@@ -462,6 +468,7 @@ private struct LibraryGridColumns: View {
 
     var body: some View {
         let isEmphasized = controlActiveState == .key
+        let dragsVideos = store.section.content == .videos
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(
@@ -476,6 +483,7 @@ private struct LibraryGridColumns: View {
                                 isSelected: selection.contains(tile.id),
                                 isEmphasized: isEmphasized, revision: store.revision,
                             )
+                            .libraryVideoDragItem(tile.id, enabled: dragsVideos)
                         }
                         .onAppear {
                             if index == tiles.count - 1 {
@@ -485,6 +493,8 @@ private struct LibraryGridColumns: View {
                     }
                 }
                 .padding(LibraryGridMetrics.padding)
+                .libraryVideoDragContainer(selection: selection, order: tiles.map(\.id), enabled: dragsVideos)
+                .clearsCollectionDropTarget(store)
             }
             .background {
                 // A click on empty space clears the selection, as in Finder.
@@ -828,7 +838,7 @@ struct LibraryItemMenu: View {
             if !store.collections.isEmpty {
                 Divider()
             }
-            Button("New Collection…") { store.requestNewCollection(with: ids) }
+            Button("New Collection") { store.newCollection(with: ids) }
         }
         if case .collection = store.section {
             Button("Remove from Collection") { store.removeFromCollection(ids) }

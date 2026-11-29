@@ -7,6 +7,7 @@ import SwiftUI
 struct LibrarySidebar: View {
     @Environment(LibraryStore.self) private var store
     @Environment(WorkshopLibrary.self) private var workshop
+    @AppStorage("librarySidebarShowsCollections") private var showsCollections = true
 
     var body: some View {
         @Bindable var store = store
@@ -20,20 +21,17 @@ struct LibrarySidebar: View {
                 row(Text("In Use"), symbol: "play.rectangle", count: counts.inUse, tag: .inUse)
             }
 
-            if !store.collections.isEmpty {
-                Section("Collections") {
-                    ForEach(store.collections) { collection in
-                        row(
-                            Text(verbatim: collection.name), symbol: "rectangle.stack",
-                            count: counts.collections[collection.id] ?? 0, tag: .collection(collection.id),
-                        )
-                        .contextMenu {
-                            Button("Rename…") { store.renamingCollection = collection }
-                            Divider()
-                            Button("Delete Collection…", role: .destructive) { store.deletingCollection = collection }
-                        }
-                    }
+            Section(isExpanded: $showsCollections) {
+                ForEach(store.collections) { collection in
+                    CollectionRow(collection: collection, count: counts.collections[collection.id] ?? 0)
+                        .tag(LibrarySection.collection(collection.id))
+                        .collectionDropTarget(collection.id, store: store)
                 }
+            } header: {
+                Text("Collections")
+                    .contextMenu {
+                        Button("New Collection") { store.newCollection() }
+                    }
             }
 
             Section("Wallpaper Engine") {
@@ -46,19 +44,24 @@ struct LibrarySidebar: View {
                         count: workshop.items.count { $0.sourceID == source.id }, tag: .workshopSource(source.id),
                     )
                     .help(source.contentFolder.path)
-                    .contextMenu {
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([source.contentFolder])
-                        }
-                        if source.kind == .folder {
-                            Divider()
-                            Button("Remove Folder") { workshop.removeFolder(source) }
-                        }
-                    }
                 }
             }
         }
         .listStyle(.sidebar)
+        // One menu for the whole list, so a double-click or Return on a collection renames
+        // it, as in Finder. With no row under the pointer it offers New Collection.
+        .contextMenu(forSelectionType: LibrarySection.self) { sections in
+            menu(for: sections.first)
+        } primaryAction: { sections in
+            if case let .collection(id) = sections.first {
+                store.editingCollection = id
+            }
+        }
+        .onChange(of: store.editingCollection) { _, editing in
+            if editing != nil {
+                showsCollections = true
+            }
+        }
         .task(id: store.showsSources) {
             // A place's row can be the stored selection after its row has gone.
             if !store.showsSources, case .workshopSource = store.section {
@@ -66,6 +69,32 @@ struct LibrarySidebar: View {
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
+    }
+
+    @ViewBuilder
+    private func menu(for section: LibrarySection?) -> some View {
+        switch section {
+        case let .collection(id):
+            if let collection = store.collections.first(where: { $0.id == id }) {
+                Button("Rename") { store.editingCollection = id }
+                Divider()
+                Button("Delete Collection…", role: .destructive) { store.deletingCollection = collection }
+            }
+        case let .workshopSource(id):
+            if let source = workshop.sources.first(where: { $0.id == id }) {
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([source.contentFolder])
+                }
+                if source.kind == .folder {
+                    Divider()
+                    Button("Remove Folder") { workshop.removeFolder(source) }
+                }
+            }
+        case nil:
+            Button("New Collection") { store.newCollection() }
+        default:
+            EmptyView()
+        }
     }
 
     /// A sidebar row. A count of zero shows no badge.
@@ -87,7 +116,7 @@ struct LibrarySidebar: View {
         HStack {
             Menu {
                 Button("Add Video…") { store.addVideo() }
-                Button("New Collection…") { store.requestNewCollection() }
+                Button("New Collection") { store.newCollection() }
                 Button("Add Wallpaper Engine Folder…") { store.addFolder() }
                 Divider()
                 Button("Open Steam Workshop") { workshop.openWorkshop() }
@@ -108,5 +137,52 @@ struct LibrarySidebar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+}
+
+/// A collection in the sidebar. Its name is edited in place: when the collection is
+/// made, from Rename, or by a double-click or Return on its row. Return or clicking away
+/// keeps the name; Escape keeps the old one.
+private struct CollectionRow: View {
+    let collection: VideoCollection
+    let count: Int
+
+    @Environment(LibraryStore.self) private var store
+    @FocusState private var isFocused: Bool
+    @State private var draft = ""
+
+    private var isEditing: Bool {
+        store.editingCollection == collection.id
+    }
+
+    var body: some View {
+        Label {
+            if isEditing {
+                TextField("Name", text: $draft)
+                    .labelsHidden()
+                    .focused($isFocused)
+                    .onSubmit(commit)
+                    .onExitCommand { store.editingCollection = nil }
+                    .onChange(of: isFocused) { _, focused in
+                        if !focused {
+                            commit()
+                        }
+                    }
+                    .task {
+                        draft = collection.name
+                        isFocused = true
+                    }
+            } else {
+                Text(verbatim: collection.name)
+            }
+        } icon: {
+            Image(systemName: "rectangle.stack")
+        }
+        .badge(isEditing ? 0 : count)
+    }
+
+    private func commit() {
+        guard isEditing else { return }
+        store.renameCollection(collection.id, to: draft)
     }
 }

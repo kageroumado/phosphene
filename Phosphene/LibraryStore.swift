@@ -89,12 +89,12 @@ final class LibraryStore {
     private(set) var pairs: [String: VideoPairSelection] = [:]
     /// The user's collections, in sidebar order.
     private(set) var collections: [VideoCollection] = []
-    /// A collection the user asked to rename or to delete.
-    var renamingCollection: VideoCollection?
+    /// The collection whose name the sidebar is editing in place.
+    var editingCollection: String?
+    /// The collection a drag of videos is over, which the sidebar shows selected.
+    var collectionDropTarget: String?
+    /// A collection the user asked to delete.
     var deletingCollection: VideoCollection?
-    /// The videos the New Collection prompt adds to the collection it makes; nil while
-    /// the prompt is closed.
-    var newCollectionMembers: [String]?
     @ObservationIgnored private var fileSizes: [String: Int64] = [:]
     @ObservationIgnored private var anchor: String?
 
@@ -288,6 +288,9 @@ final class LibraryStore {
         collections = VideoCollection.read(in: directory)
         if case let .collection(id) = section, !collections.contains(where: { $0.id == id }) {
             section = .allVideos
+        }
+        if let editing = editingCollection, !collections.contains(where: { $0.id == editing }) {
+            editingCollection = nil
         }
         let known = Set(entries.map(\.id))
         videoSelection = Set(videoSelection.map(visibleVideoID(for:))).intersection(known)
@@ -612,25 +615,25 @@ final class LibraryStore {
 
     // MARK: - Collections
 
-    /// Ask for a name for a new collection holding `ids`, in the browser's order.
-    func requestNewCollection(with ids: Set<String> = []) {
-        newCollectionMembers = videoRows.map(\.id).filter(ids.contains)
+    /// Make a collection holding `ids`, in the browser's order, as Photos makes an album:
+    /// an untitled collection at the top of the list, selected, with its name ready to
+    /// type over in the sidebar.
+    func newCollection(with ids: Set<String> = []) {
+        let members = videoRows.map(\.id).filter(ids.contains)
+        let collection = VideoCollection(name: untitledCollectionName(), members: members)
+        guard changeCollections({ $0.insert(collection, at: 0) }) else { return }
+        section = .collection(collection.id)
+        editingCollection = collection.id
     }
 
-    func createCollection(named name: String) {
-        let members = newCollectionMembers ?? []
-        newCollectionMembers = nil
-        let collection = VideoCollection(name: Self.collectionName(name), members: members)
-        changeCollections { $0.append(collection) }
-        if members.isEmpty {
-            section = .collection(collection.id)
-        }
-    }
-
+    /// Finish editing a collection's name. An empty name keeps the one it had.
     func renameCollection(_ id: String, to name: String) {
+        editingCollection = nil
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, collections.first(where: { $0.id == id })?.name != trimmed else { return }
         changeCollections { collections in
             guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
-            collections[index].name = Self.collectionName(name)
+            collections[index].name = trimmed
         }
     }
 
@@ -654,18 +657,29 @@ final class LibraryStore {
         videoSelection.subtract(ids)
     }
 
-    private static func collectionName(_ name: String) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? String(localized: "Untitled Collection") : trimmed
+    /// "Untitled Collection", numbered past the ones that already exist.
+    private func untitledCollectionName() -> String {
+        let base = String(localized: "Untitled Collection")
+        let names = Set(collections.map(\.name))
+        guard names.contains(base) else { return base }
+        let number = (2...).first { !names.contains("\(base) \($0)") }!
+        return "\(base) \(number)"
     }
 
-    private func changeCollections(_ change: (inout [VideoCollection]) -> Void) {
+    /// Save a change to the collections and show it at once, ahead of the reload the
+    /// change notification brings. False when the change could not be saved.
+    @discardableResult
+    private func changeCollections(_ change: (inout [VideoCollection]) -> Void) -> Bool {
+        let directory = VideoDeploymentService.videosFolderURL
         do {
-            try VideoCollection.update(in: VideoDeploymentService.videosFolderURL, change)
-            VideoDeploymentService.notifyExtensionLibraryChanged()
+            try VideoCollection.update(in: directory, change)
         } catch {
             libraryError = error.localizedDescription
+            return false
         }
+        collections = VideoCollection.read(in: directory)
+        VideoDeploymentService.notifyExtensionLibraryChanged()
+        return true
     }
 
     func openWallpaperSettings() {

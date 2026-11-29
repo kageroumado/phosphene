@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -25,6 +26,39 @@ struct VideoCollectionTests {
 
         try Data("not json".utf8).write(to: directory.appendingPathComponent(VideoCollection.fileName))
         #expect(VideoCollection.read(in: directory).isEmpty)
+    }
+
+    @Test
+    func `shuffle tiles name their collection`() {
+        let id = UUID().uuidString
+        let choice = shuffleChoiceID(forCollection: id)
+        #expect(shuffledCollectionID(choice) == id)
+        #expect(isShuffleChoice(choice) && isShuffleChoice(shuffleChoiceID))
+        #expect(shuffledCollectionID(shuffleChoiceID) == nil)
+        #expect(!isShuffleChoice(id) && !isShuffleChoice("shuffle-../escape") && !isShuffleChoice(nil))
+    }
+
+    @Test
+    func `a collection's shuffle pool is its members in the library`() throws {
+        let documents = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: documents) }
+        let library = VideoLibrary(documents: documents)
+        let ids = (0 ..< 3).map { _ in UUID().uuidString }
+        for id in ids {
+            let directory = library.videosDir.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let entry = VideoEntry(id: id, name: id, filename: "clip.mov", duration: 1, fps: 24, resolution: .zero, dateAdded: .now)
+            try Data([1]).write(to: library.videoURL(for: entry))
+            try JSONEncoder().encode(entry).write(to: directory.appendingPathComponent("metadata.json"))
+        }
+        let collection = VideoCollection(name: "Two", members: [ids[2], UUID().uuidString, ids[0]])
+        try VideoCollection.update(in: library.videosDir) { $0 = [collection] }
+        library.scan()
+
+        #expect(Set(library.shufflePool(for: shuffleChoiceID)) == Set(ids))
+        #expect(library.shufflePool(for: shuffleChoiceID(forCollection: collection.id)) == [ids[2], ids[0]])
+        #expect(library.shufflePool(for: shuffleChoiceID(forCollection: UUID().uuidString)).isEmpty)
+        #expect(library.shufflePool(for: ids[0]).isEmpty)
     }
 
     @Test

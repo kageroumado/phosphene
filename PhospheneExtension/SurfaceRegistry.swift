@@ -140,19 +140,23 @@ final class SurfaceRegistry: Sendable {
     func reconcileLibrary() {
         let state = PlaybackStore.snapshot
         let hosted = lock.withLock { $0.surfaces.values.compactMap(\.videoID) }
-        for id in Set(hosted + [state.lastVideoID, state.shufflePick].compactMap(\.self))
+        for id in Set(hosted + [state.lastVideoID].compactMap(\.self) + state.shufflePicks.values)
             where PathSafety.isValidEntryID(id) && VideoLibrary.shared.videoURL(for: id) == nil {
             removeSurfaces(showing: id)
             PlaybackStore.post(.videoRemoved(id))
         }
 
+        // Each Shuffle tile re-picks when its pick left the library or its collection,
+        // and its surfaces go when nothing is left for it to play.
         let shuffle = ShuffleController.shared
-        var shufflePick: String?
-        if hosted.contains(shuffleChoiceID) {
-            shufflePick = shuffle.resolveChoice(shuffleChoiceID)
-            PlaybackStore.post(.shufflePicked(shufflePick))
-            if shufflePick == nil {
-                removeSurfaces(showing: shuffleChoiceID)
+        var shufflePicks = [String: String]()
+        for choice in Set(hosted) where isShuffleChoice(choice) {
+            let pick = shuffle.resolveChoice(choice)
+            PlaybackStore.post(.shufflePicked(pick, choice: choice))
+            if let pick {
+                shufflePicks[choice] = pick
+            } else {
+                removeSurfaces(showing: choice)
                 shuffle.syncActiveWithSurfaces()
             }
         }
@@ -165,7 +169,7 @@ final class SurfaceRegistry: Sendable {
             }
             guard let surface else { continue }
             if let renderer = surface.renderer {
-                reload(renderer, for: key, choice: surface.videoID == shuffleChoiceID ? shufflePick : surface.videoID)
+                reload(renderer, for: key, choice: surface.videoID.flatMap { shufflePicks[$0] } ?? surface.videoID)
             }
             refreshBMPSnapshot(for: key)
         }

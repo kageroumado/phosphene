@@ -105,7 +105,7 @@ private struct LibraryRoot: View {
             VideoPairSheet(selection: selection, completed: store.completePairEdit)
         }
         .quickLookPreview($store.quickLookURL, in: store.quickLookURLs)
-        .modifier(CollectionPrompts())
+        .modifier(CollectionDeletePrompt())
         .alert(store.pendingDelete?.title ?? "", isPresented: $store.isConfirmingDelete) {
             Button(store.pendingDelete?.isSinglePair == true ? "Delete Pair" : "Delete", role: .destructive) {
                 store.confirmDelete()
@@ -550,6 +550,9 @@ struct LibraryCommands: Commands {
                 .disabled(store == nil)
             Button("Add Wallpaper Engine Folder…") { store?.addFolder() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("New Collection") { store?.newCollection() }
+                .keyboardShortcut("n")
                 .disabled(store == nil)
             Button("Custom Conversion…") { openWindow(id: "custom-conversion") }
             Button("Light/Dark Pair Converter…") { openWindow(value: PairConverterRequest.blank) }

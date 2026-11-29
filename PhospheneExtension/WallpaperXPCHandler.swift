@@ -177,8 +177,8 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
         let role: SurfaceRole = isPreview ? .preview : .desktop
         let registry = SurfaceRegistry.shared
         registry.register(wallpaperID: surfaceUUID, as: key)
-        if choiceConfiguration == shuffleChoiceID, let renderChoice {
-            PlaybackStore.post(.shufflePicked(renderChoice))
+        if let choiceConfiguration, isShuffleChoice(choiceConfiguration), let renderChoice {
+            PlaybackStore.post(.shufflePicked(renderChoice, choice: choiceConfiguration))
         }
         let rawAppearance = extractPickerOptionValue(PairAppearanceMode.optionID, fromRequest: request)
         let appearance = rawAppearance.flatMap(PairAppearanceMode.init(rawValue:)) ?? .automatic
@@ -623,7 +623,7 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
         // Option edits can travel on the update path; adopt a shuffle-frequency
         // change without waiting for the next acquire.
         if let frequency = extractPickerOptionValue("shuffleFrequency", fromRequest: request) {
-            ShuffleController.shared.noteFrequencyChange(frequency)
+            ShuffleController.shared.noteFrequencyChange(frequency, for: key.flatMap { registry.surface(for: $0)?.videoID })
         }
         if let key, let raw = extractPickerOptionValue(PairAppearanceMode.optionID, fromRequest: request),
            let appearance = PairAppearanceMode(rawValue: raw) {
@@ -837,7 +837,7 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
         guard let id = configuredChoiceID(choiceID) else { return false }
         switch id {
         case addVideoPlaceholderChoiceID: return true
-        case shuffleChoiceID: return !VideoLibrary.shared.entries.isEmpty
+        case _ where isShuffleChoice(id): return !VideoLibrary.shared.shufflePool(for: id).isEmpty
         default: return VideoLibrary.shared.isChoiceDownloaded(id)
         }
     }
@@ -906,16 +906,26 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
 
     // MARK: - Shuffle
 
-    func skipShuffledContent(withId _: Any?, reply: @escaping @Sendable ((any Error)?) -> Void) {
+    func skipShuffledContent(withId id: Any?, reply: @escaping @Sendable ((any Error)?) -> Void) {
         markServed()
-        let handled = ShuffleController.shared.skip()
+        let handled = ShuffleController.shared.skip(Self.shuffleChoice(forWallpaperID: id))
         extensionLog("=== SKIP SHUFFLED CONTENT === handled=\(handled)")
         reply(nil)
     }
 
-    func canSkipShuffledContent(withId _: Any?, reply: @escaping @Sendable (Bool, (any Error)?) -> Void) {
+    func canSkipShuffledContent(withId id: Any?, reply: @escaping @Sendable (Bool, (any Error)?) -> Void) {
         traceLog("canSkipShuffledContent")
-        reply(ShuffleController.shared.isActive, nil)
+        let shuffle = ShuffleController.shared
+        reply(Self.shuffleChoice(forWallpaperID: id).map(shuffle.isActive) ?? shuffle.isActive, nil)
+    }
+
+    /// The Shuffle tile a WallpaperID's surface shows; nil when the ID names no surface
+    /// of ours or its surface shows one video.
+    private static func shuffleChoice(forWallpaperID id: Any?) -> String? {
+        let registry = SurfaceRegistry.shared
+        guard let uuid = extractWallpaperUUID(fromID: id), let key = registry.key(forWallpaperID: uuid),
+              let choice = registry.surface(for: key)?.videoID, isShuffleChoice(choice) else { return nil }
+        return choice
     }
 
     // MARK: - Debug & Notifications

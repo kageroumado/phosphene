@@ -439,6 +439,16 @@
         }
       }
     },
+    "Add a video, a collection, or a folder of Wallpaper Engine wallpapers": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "添加视频、精选集，或一个存放 Wallpaper Engine 墙纸的文件夹"
+          }
+        }
+      }
+    },
     "Add Folder": {
       "localizations": {
         "zh-Hans": {
@@ -455,6 +465,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加文件夹…"
+          }
+        }
+      }
+    },
+    "Add to Collection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "添加到精选集"
           }
         }
       }
@@ -495,16 +515,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加 Wallpaper Engine 文件夹…"
-          }
-        }
-      }
-    },
-    "Add a video or a folder of Wallpaper Engine wallpapers": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加视频，或一个存放 Wallpaper Engine 壁纸的文件夹"
           }
         }
       }
@@ -1050,6 +1060,26 @@
         }
       }
     },
+    "Collection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "精选集"
+          }
+        }
+      }
+    },
+    "Collections": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "精选集"
+          }
+        }
+      }
+    },
     "Comparison divider": {
       "localizations": {
         "zh-Hans": {
@@ -1472,6 +1502,16 @@
         }
       }
     },
+    "Delete Collection…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "删除精选集…"
+          }
+        }
+      }
+    },
     "Delete Pair": {
       "localizations": {
         "zh-Hans": {
@@ -1488,6 +1528,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除配对…"
+          }
+        }
+      }
+    },
+    "Delete the collection “%@”?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要删除精选集“%@”吗？"
           }
         }
       }
@@ -2068,6 +2118,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "图标"
+          }
+        }
+      }
+    },
+    "In All Videos, Control-click videos and choose Add to Collection.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在“所有视频”中按住 Control 键点按视频，然后选取“添加到精选集”。"
           }
         }
       }
@@ -2674,6 +2734,16 @@
         }
       }
     },
+    "New Collection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新建精选集"
+          }
+        }
+      }
+    },
     "Newest": {
       "localizations": {
         "zh-Hans": {
@@ -2750,6 +2820,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "资料库中没有视频"
+          }
+        }
+      }
+    },
+    "No Videos in This Collection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此精选集中没有视频"
           }
         }
       }
@@ -3527,6 +3607,16 @@
         }
       }
     },
+    "Remove from Collection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "从精选集中移除"
+          }
+        }
+      }
+    },
     "Remove Variants": {
       "localizations": {
         "zh-Hans": {
@@ -3543,6 +3633,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "将移除 %@。原始视频和配对优化版本会保留。"
+          }
+        }
+      }
+    },
+    "Rename": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "重新命名"
           }
         }
       }
@@ -4296,6 +4396,16 @@
         }
       }
     },
+    "The videos stay in your library.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "视频仍会保留在资料库中。"
+          }
+        }
+      }
+    },
     "This Mac decodes %@ in software, so playback can stutter.": {
       "localizations": {
         "zh-Hans": {
@@ -4479,6 +4589,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "不支持"
+          }
+        }
+      }
+    },
+    "Untitled Collection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "未命名精选集"
           }
         }
       }

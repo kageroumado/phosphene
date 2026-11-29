@@ -191,6 +191,16 @@
         }
       }
     },
+    "Phosphene — %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phosphene — %@"
+          }
+        }
+      }
+    },
     "Phosphene — Video Wallpapers": {
       "localizations": {
         "zh-Hans": {
@@ -211,12 +221,32 @@
         }
       }
     },
+    "Rotate through the videos in %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "轮流播放“%@”中的视频"
+          }
+        }
+      }
+    },
     "Rotate through your video wallpapers": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "轮流播放你的视频墙纸"
+          }
+        }
+      }
+    },
+    "Shuffle %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "随机播放“%@”"
           }
         }
       }

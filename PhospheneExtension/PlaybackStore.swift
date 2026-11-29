@@ -64,21 +64,21 @@ final class PlaybackStore {
         let next = PlaybackReducer.reduce(state, event)
         traceLog("[Store] \(event)")
         guard next != state else { return }
-        let shuffleChanged = next.shufflePick != state.shufflePick
+        let previousPicks = state.shufflePicks
         let hdrModeChanged = next.prefs.hdrMode != state.prefs.hdrMode
         state = next
         Self.mirror.withLock { $0 = next }
         if hdrModeChanged {
             DisplayReconfiguration.refreshHDRHeadroom()
         }
-        republishTargets(shuffleChanged: shuffleChanged)
+        republishTargets(previousPicks: previousPicks)
     }
 
-    private func republishTargets(shuffleChanged: Bool) {
+    private func republishTargets(previousPicks: [String: String]) {
         let targets = PlaybackReducer.targets(state)
         for (key, target) in targets {
             if let cell = cells[key] {
-                if cell.target.wantsDark != target.wantsDark || (shuffleChanged && state.surfaces[key]?.choice == shuffleChoiceID) {
+                if cell.target.wantsDark != target.wantsDark || shuffleChanged(for: key, from: previousPicks) {
                     refreshBMPSnapshot(for: key)
                 }
                 if cell.target != target {
@@ -91,6 +91,12 @@ final class PlaybackStore {
         for key in cells.keys where targets[key] == nil {
             cells[key] = nil
         }
+    }
+
+    /// Whether `key` shows a Shuffle tile whose pick just changed.
+    private func shuffleChanged(for key: SurfaceKey, from previousPicks: [String: String]) -> Bool {
+        guard let choice = state.surfaces[key]?.choice, isShuffleChoice(choice) else { return false }
+        return state.shufflePicks[choice] != previousPicks[choice]
     }
 
     // MARK: - Renderers

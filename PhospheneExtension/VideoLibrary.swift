@@ -49,6 +49,19 @@ final class VideoLibrary: Sendable {
         }
     }
 
+    /// The choices a Shuffle tile rotates through: every choice for Shuffle All, the
+    /// collection's for a collection's tile. Empty for any other choice.
+    func shufflePool(for choice: String) -> [String] {
+        let ids = entries.map(\.id)
+        if choice == shuffleChoiceID {
+            return ids
+        }
+        guard let collectionID = shuffledCollectionID(choice),
+              let collection = VideoCollection.read(in: videosDir).first(where: { $0.id == collectionID }) else { return [] }
+        let pairs = (try? AppearancePair.read(in: videosDir)) ?? []
+        return collection.choices(among: Set(ids), pairs: pairs)
+    }
+
     func pairRendition(for id: String) -> PairRendition? {
         guard let pair = try? AppearancePair.read(in: videosDir).first(where: { $0.contains(id) }) else { return nil }
         return PairRendition(pair, library: self)
