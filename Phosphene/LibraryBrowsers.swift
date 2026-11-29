@@ -821,6 +821,19 @@ struct LibraryItemMenu: View {
             VideoPairActionButtons(pair: pair, store: store)
         }
         Divider()
+        Menu("Add to Collection") {
+            ForEach(store.collections) { collection in
+                Button(collection.name) { store.addVideos(ids, toCollection: collection.id) }
+            }
+            if !store.collections.isEmpty {
+                Divider()
+            }
+            Button("New Collection…") { store.requestNewCollection(with: ids) }
+        }
+        if case .collection = store.section {
+            Button("Remove from Collection") { store.removeFromCollection(ids) }
+        }
+        Divider()
         Button("Show in Finder") { store.showInFinder(ids) }
         Divider()
         let title: LocalizedStringKey = if ids.count == 1, let id = ids.first, store.pairs[id] != nil {

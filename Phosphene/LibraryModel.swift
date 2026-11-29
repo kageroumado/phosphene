@@ -10,6 +10,8 @@ enum LibrarySection: Hashable, RawRepresentable {
     case allVideos
     case lightDarkPairs
     case inUse
+    /// One of the user's collections, by ``VideoCollection/id``.
+    case collection(String)
     /// Every Wallpaper Engine wallpaper found on this Mac.
     case workshopAll
     /// The wallpapers that can become a video and have no current one.
@@ -28,8 +30,13 @@ enum LibrarySection: Hashable, RawRepresentable {
         case "workshop.ready": self = .workshopReady
         case "workshop.catalog": self = .catalog
         default:
-            guard rawValue.hasPrefix("source:") else { return nil }
-            self = .workshopSource(String(rawValue.dropFirst("source:".count)))
+            if rawValue.hasPrefix("collection:") {
+                self = .collection(String(rawValue.dropFirst("collection:".count)))
+            } else if rawValue.hasPrefix("source:") {
+                self = .workshopSource(String(rawValue.dropFirst("source:".count)))
+            } else {
+                return nil
+            }
         }
     }
 
@@ -38,6 +45,7 @@ enum LibrarySection: Hashable, RawRepresentable {
         case .allVideos: "all"
         case .lightDarkPairs: "lightDarkPairs"
         case .inUse: "inUse"
+        case let .collection(id): "collection:\(id)"
         case .workshopAll: "workshop"
         case .workshopReady: "workshop.ready"
         case let .workshopSource(id): "source:\(id)"
@@ -57,7 +65,7 @@ enum LibrarySection: Hashable, RawRepresentable {
 
     var content: Content {
         switch self {
-        case .allVideos, .lightDarkPairs, .inUse: .videos
+        case .allVideos, .lightDarkPairs, .inUse, .collection: .videos
         case .workshopAll, .workshopReady, .workshopSource: .downloads
         case .catalog: .catalog
         }

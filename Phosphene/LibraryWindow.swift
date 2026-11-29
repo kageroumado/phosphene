@@ -105,6 +105,7 @@ private struct LibraryRoot: View {
             VideoPairSheet(selection: selection, completed: store.completePairEdit)
         }
         .quickLookPreview($store.quickLookURL, in: store.quickLookURLs)
+        .modifier(CollectionPrompts())
         .alert(store.pendingDelete?.title ?? "", isPresented: $store.isConfirmingDelete) {
             Button(store.pendingDelete?.isSinglePair == true ? "Delete Pair" : "Delete", role: .destructive) {
                 store.confirmDelete()
@@ -215,6 +216,8 @@ private struct LibraryDetail: View {
             String(localized: "Light/Dark Pairs")
         case .inUse:
             String(localized: "In Use")
+        case let .collection(id):
+            store.collections.first { $0.id == id }?.name ?? String(localized: "Collection")
         case .workshopAll:
             String(localized: "Wallpaper Engine")
         case .workshopReady:
@@ -435,6 +438,14 @@ private struct VideoEmptyState: View {
                 Label("No Light/Dark Pairs", image: .lightDarkPair)
             } description: {
                 Text("Select two videos in All Videos to create a light/dark pair.")
+            } actions: {
+                Button("All Videos") { store.section = .allVideos }
+            }
+        case .collection:
+            ContentUnavailableView {
+                Label("No Videos in This Collection", systemImage: "rectangle.stack")
+            } description: {
+                Text("In All Videos, Control-click videos and choose Add to Collection.")
             } actions: {
                 Button("All Videos") { store.section = .allVideos }
             }

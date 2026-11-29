@@ -31,6 +31,7 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
 
     var items = [SettingsItem]()
     var thumbnailURLs = [URL]()
+    var itemsByID = [String: SettingsItem]()
 
     for (entry, record) in choices {
         guard let (item, thumbnail) = await makeVideoItem(
@@ -38,6 +39,7 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
         ) else { continue }
         thumbnailURLs.append(thumbnail)
         items.append(item)
+        itemsByID[entry.id] = item
     }
 
     if items.count >= 2 {
@@ -66,8 +68,12 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
         thumbnail: nil,
     )
 
+    let collectionGroups = makeCollectionGroups(
+        itemsByID: itemsByID, library: library, contextMenu: addVideoMenu,
+    )
+
     let viewModel = SettingsViewModel(
-        groups: [group],
+        groups: [group] + collectionGroups,
         refreshPolicy: .default,
         isModificationDisabled: false,
     )
@@ -81,6 +87,41 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
     )
 
     return remapToRealXPC(viewModels)
+}
+
+/// One group per collection, after the group of every video and in the library's order.
+/// A collection's tiles are the same choices as in the main group, so picking a video
+/// from either selects the same wallpaper. A collection with nothing to show gets no
+/// group: the host can cache an empty one (issue #27).
+private func makeCollectionGroups(
+    itemsByID: [String: SettingsItem], library: VideoLibrary, contextMenu: ContextMenu,
+) -> [SettingsGroup] {
+    let choiceIDs = Set(itemsByID.keys)
+    let pairs = (try? AppearancePair.read(in: library.videosDir)) ?? []
+    return VideoCollection.read(in: library.videosDir).enumerated().compactMap { index, collection in
+        let items = collection.choices(among: choiceIDs, pairs: pairs).enumerated().compactMap { position, id in
+            itemsByID[id].map { item in
+                var item = item
+                item.sortOrder = position
+                // Removing a tile deletes the video, which nobody expects from a collection.
+                item.disposability = .none
+                return item
+            }
+        }
+        guard !items.isEmpty else { return nil }
+        return SettingsGroup(
+            id: GroupID(id: "collection-\(collection.id)"),
+            items: items,
+            localizedName: String(localized: "Phosphene — \(collection.name)"),
+            disposability: .none,
+            sortOrder: -99 + index,
+            sortID: GroupSortID(id: "com.apple.wallpaper.aerials"),
+            allChoiceID: nil,
+            shouldHideItemLabels: false,
+            contextMenu: contextMenu,
+            thumbnail: nil,
+        )
+    }
 }
 
 private func makeVideoItem(

@@ -87,6 +87,14 @@ final class LibraryStore {
     private var entries: [VideoDeploymentService.EntryInfo] = []
     private var sourceEntries: [VideoDeploymentService.EntryInfo] = []
     private(set) var pairs: [String: VideoPairSelection] = [:]
+    /// The user's collections, in sidebar order.
+    private(set) var collections: [VideoCollection] = []
+    /// A collection the user asked to rename or to delete.
+    var renamingCollection: VideoCollection?
+    var deletingCollection: VideoCollection?
+    /// The videos the New Collection prompt adds to the collection it makes; nil while
+    /// the prompt is closed.
+    var newCollectionMembers: [String]?
     @ObservationIgnored private var fileSizes: [String: Int64] = [:]
     @ObservationIgnored private var anchor: String?
 
@@ -113,10 +121,18 @@ final class LibraryStore {
     /// The videos of the current section that match the search, in sort order.
     var videoRows: [VideoRow] {
         let inUse = inUseIDs
+        let collected: Set<String>? = if case let .collection(id) = section {
+            Set(collections.first { $0.id == id }.map(members(of:)) ?? [])
+        } else {
+            nil
+        }
         return entries.compactMap { entry -> VideoRow? in
             let pair = pairs[entry.id]
             let isInUse = inUse.contains(entry.id)
             if section == .inUse, !isInUse {
+                return nil
+            }
+            if let collected, !collected.contains(entry.id) {
                 return nil
             }
             if section == .lightDarkPairs, pair == nil {
@@ -170,6 +186,7 @@ final class LibraryStore {
         var pairs = 0
         var wallpapers = 0
         var readyToMake = 0
+        var collections: [String: Int] = [:]
     }
 
     var counts: Counts {
@@ -180,6 +197,7 @@ final class LibraryStore {
             pairs: pairs.count,
             wallpapers: workshop.items.count,
             readyToMake: workshop.items.count { Self.isReadyToMake(workshop.status(of: $0)) },
+            collections: Dictionary(uniqueKeysWithValues: collections.map { ($0.id, members(of: $0).count) }),
         )
     }
 
@@ -267,12 +285,21 @@ final class LibraryStore {
             entry.name = groups[entry.id]?.saved?.name ?? entry.name
             return entry
         }
+        collections = VideoCollection.read(in: directory)
+        if case let .collection(id) = section, !collections.contains(where: { $0.id == id }) {
+            section = .allVideos
+        }
         let known = Set(entries.map(\.id))
         videoSelection = Set(videoSelection.map(visibleVideoID(for:))).intersection(known)
         anchor = anchor.map(visibleVideoID(for:))
 
         ThumbnailCache.removeAll()
         revision += 1
+    }
+
+    /// The library videos in `collection`, by the IDs the browser shows them under.
+    func members(of collection: VideoCollection) -> [String] {
+        collection.choices(among: Set(entries.map(\.id)), pairs: pairs.values.compactMap(\.saved))
     }
 
     private func visibleVideoID(for id: String) -> String {
@@ -581,6 +608,64 @@ final class LibraryStore {
 
     func stepIconSize(by steps: Double) {
         iconSize = LibraryIconSize.clamped(iconSize + steps * LibraryIconSize.step)
+    }
+
+    // MARK: - Collections
+
+    /// Ask for a name for a new collection holding `ids`, in the browser's order.
+    func requestNewCollection(with ids: Set<String> = []) {
+        newCollectionMembers = videoRows.map(\.id).filter(ids.contains)
+    }
+
+    func createCollection(named name: String) {
+        let members = newCollectionMembers ?? []
+        newCollectionMembers = nil
+        let collection = VideoCollection(name: Self.collectionName(name), members: members)
+        changeCollections { $0.append(collection) }
+        if members.isEmpty {
+            section = .collection(collection.id)
+        }
+    }
+
+    func renameCollection(_ id: String, to name: String) {
+        changeCollections { collections in
+            guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
+            collections[index].name = Self.collectionName(name)
+        }
+    }
+
+    func deleteCollection(_ id: String) {
+        changeCollections { $0.removeAll { $0.id == id } }
+    }
+
+    func addVideos(_ ids: Set<String>, toCollection id: String) {
+        let ordered = videoRows.map(\.id).filter(ids.contains)
+        changeCollections { $0.add(ordered.isEmpty ? Array(ids) : ordered, to: id) }
+    }
+
+    /// Take `ids` out of the collection shown, or the selected videos. The videos stay in
+    /// the library.
+    func removeFromCollection(_ ids: Set<String>? = nil) {
+        guard case let .collection(id) = section else { return }
+        let ids = ids ?? videoSelection
+        // A pair can be in a collection under either member's ID.
+        let expanded = ids.union(ids.flatMap { pairs[$0]?.members.map(\.id) ?? [] })
+        changeCollections { $0.remove(expanded, from: id) }
+        videoSelection.subtract(ids)
+    }
+
+    private static func collectionName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? String(localized: "Untitled Collection") : trimmed
+    }
+
+    private func changeCollections(_ change: (inout [VideoCollection]) -> Void) {
+        do {
+            try VideoCollection.update(in: VideoDeploymentService.videosFolderURL, change)
+            VideoDeploymentService.notifyExtensionLibraryChanged()
+        } catch {
+            libraryError = error.localizedDescription
+        }
     }
 
     func openWallpaperSettings() {

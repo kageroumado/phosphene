@@ -20,6 +20,22 @@ struct LibrarySidebar: View {
                 row(Text("In Use"), symbol: "play.rectangle", count: counts.inUse, tag: .inUse)
             }
 
+            if !store.collections.isEmpty {
+                Section("Collections") {
+                    ForEach(store.collections) { collection in
+                        row(
+                            Text(verbatim: collection.name), symbol: "rectangle.stack",
+                            count: counts.collections[collection.id] ?? 0, tag: .collection(collection.id),
+                        )
+                        .contextMenu {
+                            Button("Rename…") { store.renamingCollection = collection }
+                            Divider()
+                            Button("Delete Collection…", role: .destructive) { store.deletingCollection = collection }
+                        }
+                    }
+                }
+            }
+
             Section("Wallpaper Engine") {
                 row(Text("All Wallpapers"), symbol: "rectangle.stack", count: counts.wallpapers, tag: .workshopAll)
                 row(Text("Ready to Make"), symbol: "wand.and.sparkles", count: counts.readyToMake, tag: .workshopReady)
@@ -71,6 +87,7 @@ struct LibrarySidebar: View {
         HStack {
             Menu {
                 Button("Add Video…") { store.addVideo() }
+                Button("New Collection…") { store.requestNewCollection() }
                 Button("Add Wallpaper Engine Folder…") { store.addFolder() }
                 Divider()
                 Button("Open Steam Workshop") { workshop.openWorkshop() }
@@ -81,7 +98,7 @@ struct LibrarySidebar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Add")
-            .help("Add a video or a folder of Wallpaper Engine wallpapers")
+            .help("Add a video, a collection, or a folder of Wallpaper Engine wallpapers")
             Spacer()
             if workshop.isScanning {
                 ProgressView()
