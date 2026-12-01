@@ -75,3 +75,6 @@ DerivedData/
 build/
 # Coverage output
 *.profraw
+
+## Agent worktrees
+.claude/
