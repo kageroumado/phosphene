@@ -13,6 +13,7 @@ struct LibraryInspector: View {
             let selected = store.selectedVideos
             if selected.count == 1, let entry = selected.first {
                 VideoInspector(entry: entry)
+                    .id(entry.id)
             } else if selected.count == 2, let pair = store.pairAction(for: store.videoSelection) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: InspectorMetrics.sectionSpacing) {
@@ -205,6 +206,7 @@ struct VideoInspector: View {
     @State private var codec: VideoCodec?
     @State private var fileSize: Int64?
     @State private var confirmingRemoveVariants = false
+    @State private var memberRequest: Task<Void, Never>?
     @State private var memberVariantRemoval: AppearancePair.MemberVariantRemoval?
     @State private var sdrTargetID: String?
 
@@ -408,11 +410,21 @@ struct VideoInspector: View {
                     if let member = pair.entry(light: light, swapped: record.swapped),
                        member.variants?.contains(where: \.hasGeneratedFilename) == true {
                         Button {
-                            do {
-                                memberVariantRemoval = try record.memberVariantRemoval(for: member.id, in: VideoDeploymentService.videosFolderURL)
-                                confirmingRemoveVariants = true
-                            } catch {
-                                store.libraryError = error.localizedDescription
+                            memberRequest?.cancel()
+                            memberRequest = Task {
+                                var isCurrent: Bool {
+                                    !Task.isCancelled && store.pairAction(for: store.videoSelection)?.saved == record
+                                }
+                                do {
+                                    let removal = try await record.memberVariantRemoval(for: member.id, in: VideoDeploymentService.videosFolderURL)
+                                    guard isCurrent else { return }
+                                    memberVariantRemoval = removal
+                                    confirmingRemoveVariants = true
+                                } catch {
+                                    if isCurrent {
+                                        store.libraryError = error.localizedDescription
+                                    }
+                                }
                             }
                         } label: {
                             let title = member.name
@@ -426,6 +438,7 @@ struct VideoInspector: View {
                 }
             }
             .fixedSize()
+            .onDisappear { memberRequest?.cancel() }
         }
     }
 
@@ -458,6 +471,7 @@ struct VideoInspector: View {
             }
             if !storedTiers.isEmpty {
                 Button("Remove Variants") {
+                    memberRequest?.cancel()
                     memberVariantRemoval = nil
                     confirmingRemoveVariants = true
                 }

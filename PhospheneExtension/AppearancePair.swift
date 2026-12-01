@@ -18,6 +18,7 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
         let members: [String: DeletionMember]
         var split = false
         var detached = false
+        var counterpartRemnant: CounterpartRemnant?
 
         func stagingURL(for id: String, in directory: URL) -> URL {
             directory.appendingPathComponent(".delete-\(token.uuidString)-\(id)")
@@ -35,17 +36,22 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
 
         init?(at directory: URL, media: FileIdentity, allowMissingMedia: Bool = false) throws {
             guard let attributes = try PathSafety.attributes(at: directory) else { return nil }
-            guard attributes[.type] as? FileAttributeType == .typeDirectory,
-                  let device = (attributes[.systemNumber] as? NSNumber)?.uint64Value,
-                  let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value else { throw PairIssue.changed }
-            self.device = device
-            self.inode = inode
-            self.media = media
-            guard PathSafety.isSafeComponent(media.basename) else { throw PairIssue.changed }
+            guard let member = Self(attributes: attributes, media: media) else { throw PairIssue.changed }
             if allowMissingMedia, try PathSafety.attributes(at: directory.appendingPathComponent(media.basename)) == nil {
                 return nil
             }
-            guard try matchesMedia(in: directory) else { throw PairIssue.changed }
+            guard try member.matchesMedia(in: directory) else { throw PairIssue.changed }
+            self = member
+        }
+
+        init?(attributes: [FileAttributeKey: Any], media: FileIdentity) {
+            guard attributes[.type] as? FileAttributeType == .typeDirectory,
+                  let device = (attributes[.systemNumber] as? NSNumber)?.uint64Value,
+                  let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+                  PathSafety.isSafeComponent(media.basename) else { return nil }
+            self.device = device
+            self.inode = inode
+            self.media = media
         }
 
         func matchesDirectory(_ directory: URL) throws -> Bool {
@@ -72,6 +78,56 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
             guard unsafe renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
                 throw POSIXError(.init(rawValue: errno) ?? .EIO)
             }
+        }
+    }
+
+    private struct CounterpartRemnant: Codable, Equatable, Sendable {
+        let member: DeletionMember
+        let metadata: FileIdentity?
+        let thumbnail: FileIdentity?
+
+        init?(at folder: URL, media: FileIdentity, matching expected: DeletionMember? = nil) throws {
+            guard let attributes = try PathSafety.attributes(at: folder),
+                  let member = DeletionMember(attributes: attributes, media: media),
+                  expected == nil || member == expected else { return nil }
+            self.member = member
+            let names = try Set(FileManager.default.contentsOfDirectory(atPath: folder.path))
+            if names.isEmpty {
+                metadata = nil
+                thumbnail = nil
+                return
+            }
+            guard names == ["metadata.json"] || names == ["metadata.json", "thumbnail.jpg"],
+                  try PathSafety.attributes(at: folder.appendingPathComponent(media.basename)) == nil,
+                  let metadata = try Self.sidecarIdentity("metadata.json", in: folder),
+                  let data = try? Data(contentsOf: folder.appendingPathComponent("metadata.json")),
+                  let entry = try? JSONDecoder().decode(VariantMetadata.self, from: data),
+                  entry.id == folder.lastPathComponent, entry.filename == media.basename,
+                  try Self.sidecarIdentity("metadata.json", in: folder) == metadata else { return nil }
+            self.metadata = metadata
+            let hasThumbnail = names.contains("thumbnail.jpg")
+            thumbnail = hasThumbnail ? try Self.sidecarIdentity("thumbnail.jpg", in: folder) : nil
+            guard !hasThumbnail || thumbnail != nil else { return nil }
+        }
+
+        private static func sidecarIdentity(_ name: String, in folder: URL) throws -> FileIdentity? {
+            guard let attributes = try PathSafety.attributes(at: folder.appendingPathComponent(name)),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.referenceCount] as? NSNumber)?.intValue == 1 else { return nil }
+            return FileIdentity(basename: name, attributes: attributes)
+        }
+
+        func remove(from folder: URL) throws {
+            guard let current = try Self(at: folder, media: member.media, matching: member),
+                  current.metadata == nil || current.metadata == metadata,
+                  current.thumbnail == nil || current.thumbnail == thumbnail else { return }
+            // Keep the metadata until the thumbnail is gone so a retry can verify the orphan.
+            for file in [current.thumbnail, current.metadata].compactMap(\.self) {
+                guard try Self.sidecarIdentity(file.basename, in: folder) == file else { return }
+                let url = folder.appendingPathComponent(file.basename)
+                guard unsafe unlink(url.path) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            }
+            try AppearancePair.removeEmptyDirectory(folder)
         }
     }
 
@@ -211,7 +267,8 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
     }
 
     /// Confirm disk identities before offering to remove one member's inactive single-video tiers.
-    func memberVariantRemoval(for id: String, in directory: URL) throws -> MemberVariantRemoval {
+    @concurrent
+    func memberVariantRemoval(for id: String, in directory: URL) async throws -> MemberVariantRemoval {
         try Self.withLibraryLock(in: directory) {
             let (source, _, _, variants) = try memberVariantSource(id, in: directory)
             let files = try Self.memberVariantFiles(variants, beside: source)
@@ -226,7 +283,7 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
         let variants: [VideoVariant]?
     }
 
-    struct MemberVariantRemoval {
+    struct MemberVariantRemoval: Sendable {
         fileprivate let pair: AppearancePair
         fileprivate let id: String
         fileprivate let variants: [VideoVariant]
@@ -236,7 +293,8 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
             files.keys.sorted()
         }
 
-        func remove(in directory: URL) throws {
+        @concurrent
+        func remove(in directory: URL) async throws {
             try AppearancePair.withLibraryLock(in: directory) {
                 let (source, metadata, data, current) = try pair.memberVariantSource(id, in: directory)
                 guard current == variants,
@@ -457,7 +515,7 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
 
     func removeDegradedWhileLocked(_ id: String, media: FileIdentity, in directory: URL, pairs: [Self]) throws {
         let directory = directory.standardizedFileURL.resolvingSymlinksInPath()
-        guard contains(id), PathSafety.isValidEntryID(id),
+        guard contains(id), owner != counterpart, [owner, counterpart].allSatisfy(PathSafety.isValidEntryID),
               let member = try DeletionMember(at: directory.appendingPathComponent(id), media: media) else {
             throw PairIssue.changed
         }
@@ -466,6 +524,10 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
 
     private func beginDeletion(_ deletion: Deletion, in directory: URL, pairs: [Self]) throws {
         guard deletionPending != true, let index = pairs.firstIndex(of: self) else { throw PairIssue.changed }
+        var deletion = deletion
+        if deletion.members[counterpart] == nil {
+            deletion.counterpartRemnant = try CounterpartRemnant(at: directory.appendingPathComponent(counterpart), media: validation.alternate)
+        }
         var pending = pairs
         pending[index].deletionPending = true
         pending[index].deletion = deletion
@@ -514,6 +576,7 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
         }
         guard deletion.members.keys.allSatisfy(pair.contains),
               !deletion.split || deletion.members.count == 1,
+              deletion.counterpartRemnant.map({ $0.member.media == pair.validation.alternate && deletion.members[pair.counterpart] == nil }) ?? true,
               deletion.members.allSatisfy({ id, member in
                   PathSafety.isSafeComponent(member.media.basename) &&
                       (deletion.split || member.media == (id == pair.owner ? pair.validation.original : pair.validation.alternate))
@@ -538,6 +601,7 @@ nonisolated struct AppearancePair: Codable, Equatable, Sendable {
                 try FileManager.default.removeItem(at: staged)
             }
         }
+        try deletion.counterpartRemnant?.remove(from: directory.appendingPathComponent(pair.counterpart))
         pairs.remove(at: index)
         try write(pairs, in: directory)
     }

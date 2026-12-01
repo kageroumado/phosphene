@@ -473,12 +473,14 @@ final class LibraryStore {
     }
 
     func removeMemberVariants(_ removal: AppearancePair.MemberVariantRemoval) {
-        do {
-            try removal.remove(in: VideoDeploymentService.videosFolderURL)
-            VideoDeploymentService.notifyExtensionLibraryChanged()
-        } catch {
-            libraryError = error.localizedDescription
-            reload()
+        Task {
+            do {
+                try await removal.remove(in: VideoDeploymentService.videosFolderURL)
+                VideoDeploymentService.notifyExtensionLibraryChanged()
+            } catch {
+                libraryError = error.localizedDescription
+                reload()
+            }
         }
     }
 
