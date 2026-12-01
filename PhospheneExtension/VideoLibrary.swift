@@ -49,16 +49,17 @@ final class VideoLibrary: Sendable {
         }
     }
 
-    /// The choices a Shuffle tile rotates through; empty for any other choice.
+    /// The choices a Shuffle tile rotates through; empty for any other choice. A collection
+    /// that was deleted or emptied while its tile is selected shuffles the whole library,
+    /// so its wallpaper keeps playing.
     func shufflePool(for choice: String) -> [String] {
         let ids = entries.map(\.id)
-        if choice == shuffleChoiceID {
-            return ids
-        }
-        guard let collectionID = shuffledCollectionID(choice),
-              let collection = VideoCollection.read(in: videosDir).first(where: { $0.id == collectionID }) else { return [] }
+        guard choice != shuffleChoiceID else { return ids }
+        guard let collectionID = shuffledCollectionID(choice) else { return [] }
+        let collection = VideoCollection.read(in: videosDir).first { $0.id == collectionID }
         let pairs = (try? AppearancePair.read(in: videosDir)) ?? []
-        return collection.choices(among: Set(ids), pairs: pairs)
+        let pool = collection?.choices(among: Set(ids), pairs: pairs) ?? []
+        return pool.isEmpty ? ids : pool
     }
 
     func pairRendition(for id: String) -> PairRendition? {

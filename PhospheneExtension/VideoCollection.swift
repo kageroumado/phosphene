@@ -25,10 +25,23 @@ nonisolated struct VideoCollection: Codable, Equatable, Identifiable, Sendable {
     /// Change the collections under the library lock.
     static func update(in directory: URL, _ change: (inout [Self]) throws -> Void) throws {
         try AppearancePair.withLibraryLock(in: directory) {
-            var collections = read(in: directory)
+            var collections = try readForMutation(in: directory)
             try change(&collections)
             let data = try JSONEncoder().encode(sanitized(collections))
             try data.write(to: directory.appendingPathComponent(fileName), options: .atomic)
+        }
+    }
+
+    /// A file that can't be read throws rather than reading as none, so a write can't
+    /// replace it.
+    private static func readForMutation(in directory: URL) throws -> [Self] {
+        do {
+            let data = try Data(contentsOf: directory.appendingPathComponent(fileName))
+            let collections = try JSONDecoder().decode([Self].self, from: data)
+            guard sanitized(collections) == collections else { throw CocoaError(.fileReadCorruptFile) }
+            return collections
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
         }
     }
 
@@ -45,7 +58,7 @@ nonisolated struct VideoCollection: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-extension [VideoCollection] {
+nonisolated extension [VideoCollection] {
     /// Add `ids` to the collection `id`, after the members it already has.
     mutating func add(_ ids: [String], to id: String) {
         guard let index = firstIndex(where: { $0.id == id }) else { return }

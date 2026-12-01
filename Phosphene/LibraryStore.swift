@@ -97,6 +97,8 @@ final class LibraryStore {
     var collectionDropTarget: String?
     /// A collection the user asked to delete.
     var deletingCollection: VideoCollection?
+    /// The latest collection save, which each new save waits for.
+    @ObservationIgnored private var collectionSave: Task<Void, Never>?
     @ObservationIgnored private var fileSizes: [String: Int64] = [:]
     @ObservationIgnored private var anchor: String?
 
@@ -287,7 +289,10 @@ final class LibraryStore {
             entry.name = groups[entry.id]?.saved?.name ?? entry.name
             return entry
         }
-        collections = VideoCollection.read(in: directory)
+        // A save still on its way would put back what it is changing.
+        if collectionSave == nil {
+            collections = VideoCollection.read(in: directory)
+        }
         if case let .collection(id) = section, !collections.contains(where: { $0.id == id }) {
             section = .allVideos
         }
@@ -629,7 +634,7 @@ final class LibraryStore {
     func newCollection(with ids: Set<String> = []) {
         let members = videoRows.map(\.id).filter(ids.contains)
         let collection = VideoCollection(name: untitledCollectionName(), members: members)
-        guard changeCollections({ $0.insert(collection, at: 0) }) else { return }
+        changeCollections { $0.insert(collection, at: 0) }
         section = .collection(collection.id)
         editingCollection = collection.id
     }
@@ -673,19 +678,38 @@ final class LibraryStore {
         return "\(base) \(number)"
     }
 
-    /// Save a change and show it at once, ahead of the reload it brings.
-    @discardableResult
-    private func changeCollections(_ change: (inout [VideoCollection]) -> Void) -> Bool {
+    /// Show a change at once and save it off the main actor, after the saves before it:
+    /// the library lock can be held by the extension's scan. A failed save shows its error
+    /// and puts back what is on disk.
+    private func changeCollections(_ change: @escaping @Sendable (inout [VideoCollection]) -> Void) {
+        change(&collections)
+        collections = VideoCollection.sanitized(collections)
         let directory = VideoDeploymentService.videosFolderURL
-        do {
-            try VideoCollection.update(in: directory, change)
-        } catch {
-            libraryError = error.localizedDescription
-            return false
+        let previous = collectionSave
+        let save = Task {
+            await previous?.value
+            do {
+                try await Self.saveCollections(change, in: directory)
+                VideoDeploymentService.notifyExtensionLibraryChanged()
+            } catch {
+                libraryError = error.localizedDescription
+                collections = VideoCollection.read(in: directory)
+            }
         }
-        collections = VideoCollection.read(in: directory)
-        VideoDeploymentService.notifyExtensionLibraryChanged()
-        return true
+        collectionSave = save
+        Task {
+            await save.value
+            if collectionSave == save {
+                collectionSave = nil
+            }
+        }
+    }
+
+    @concurrent
+    private nonisolated static func saveCollections(
+        _ change: @Sendable (inout [VideoCollection]) -> Void, in directory: URL,
+    ) async throws {
+        try VideoCollection.update(in: directory, change)
     }
 
     func openWallpaperSettings() {

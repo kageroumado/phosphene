@@ -21,6 +21,18 @@ nonisolated func isShuffleChoice(_ choice: String?) -> Bool {
     choice == shuffleChoiceID || shuffledCollectionID(choice) != nil
 }
 
+/// Where a Shuffle tile's pick is saved. Shuffle All keeps the keys it has always used,
+/// so an update keeps its pick.
+nonisolated enum ShuffleKeys {
+    static func pick(_ choice: String) -> String {
+        choice == shuffleChoiceID ? "shufflePick" : "shufflePick.\(choice)"
+    }
+
+    static func lastAdvance(_ choice: String) -> String {
+        choice == shuffleChoiceID ? "shuffleLastAdvance" : "shuffleLastAdvance.\(choice)"
+    }
+}
+
 /// Identifies one hosted wallpaper surface: a distinct `CAContext` that WallpaperAgent
 /// hosts in one `CALayerHost`. There is one per WallpaperID UUID, i.e. one per Space,
 /// per lock-screen surface, and per Settings preview. A `CAContext` can be hosted in

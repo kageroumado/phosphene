@@ -31,17 +31,6 @@ final class ShuffleController: @unchecked Sendable {
         var advancedThisLaunch = false
     }
 
-    /// Shuffle All keeps the keys it has always used, so an update keeps its pick.
-    private enum Keys {
-        static func pick(_ choice: String) -> String {
-            choice == shuffleChoiceID ? "shufflePick" : "shufflePick.\(choice)"
-        }
-
-        static func lastAdvance(_ choice: String) -> String {
-            choice == shuffleChoiceID ? "shuffleLastAdvance" : "shuffleLastAdvance.\(choice)"
-        }
-    }
-
     private init() {}
 
     // MARK: - Choice resolution
@@ -105,10 +94,17 @@ final class ShuffleController: @unchecked Sendable {
     /// applies to every active one.
     func noteFrequencyChange(_ frequencyID: String?, for choice: String?) {
         guard let frequency = frequencyID.flatMap(ShuffleFrequencyID.init(rawValue:)) else { return }
+        // A change for a tile that can't be resolved applies only when one stream is running.
+        let active = lock.withLock { streams in streams.filter(\.value.active).map(\.key) }
         let targets: [String] = if let choice, isShuffleChoice(choice) {
             [choice]
+        } else if active.count == 1 {
+            active
         } else {
-            lock.withLock { streams in streams.filter(\.value.active).map(\.key) }
+            []
+        }
+        if targets.isEmpty {
+            extensionLog("[Shuffle] frequency \(frequency.rawValue) for an unknown tile ignored — \(active.count) active")
         }
         for choice in targets {
             let changed = withStream(choice) { stream in
@@ -190,8 +186,8 @@ final class ShuffleController: @unchecked Sendable {
     /// Run `body` on `choice`'s stream, loading its saved pick the first time.
     private func withStream<T>(_ choice: String, _ body: (inout Stream) -> T) -> T {
         let defaults = UserDefaults.standard
-        let savedPick = defaults.string(forKey: Keys.pick(choice))
-        let savedAdvance = defaults.object(forKey: Keys.lastAdvance(choice)) as? Date
+        let savedPick = defaults.string(forKey: ShuffleKeys.pick(choice))
+        let savedAdvance = defaults.object(forKey: ShuffleKeys.lastAdvance(choice)) as? Date
         // `body` runs synchronously under the lock and never escapes it.
         return lock.withLockUnchecked { streams in
             var stream = streams[choice] ?? Stream(pick: savedPick, lastAdvance: savedAdvance)
@@ -224,8 +220,8 @@ final class ShuffleController: @unchecked Sendable {
             stream.lastAdvance = date
         }
         let defaults = UserDefaults.standard
-        defaults.set(pick, forKey: Keys.pick(choice))
-        defaults.set(date, forKey: Keys.lastAdvance(choice))
+        defaults.set(pick, forKey: ShuffleKeys.pick(choice))
+        defaults.set(date, forKey: ShuffleKeys.lastAdvance(choice))
     }
 
     private func armTimerIfNeeded(for choice: String) {
