@@ -201,20 +201,22 @@ final class PreparedPausedAppearance: @unchecked Sendable {
 }
 
 struct VideoSourceSelection: Sendable {
+    let library: VideoLibrary
     let choice: String?
     let fallback: URL
     let fallbackIdentity: FileIdentity?
     let pair: PairRendition?
 
-    init(choice: String?, fallback: URL) {
+    init(choice: String?, fallback: URL, library: VideoLibrary = .shared) {
+        self.library = library
         self.choice = choice
         self.fallback = fallback
         fallbackIdentity = FileIdentity(of: fallback)
-        pair = choice.flatMap { VideoLibrary.shared.pairRendition(for: $0) }
+        pair = choice.flatMap { library.pairRendition(for: $0) }
     }
 
     func variant(for policy: PlaybackPolicy) -> URL {
-        guard let choice, VideoLibrary.shared.videoURL(for: choice) == fallback else { return fallback }
-        return VideoLibrary.shared.bestVariantURL(for: choice, policy: policy) ?? fallback
+        guard let choice, library.videoURL(for: choice) == fallback else { return fallback }
+        return library.bestVariantURL(for: choice, policy: policy) ?? fallback
     }
 }

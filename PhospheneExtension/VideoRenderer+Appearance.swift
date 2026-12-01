@@ -497,9 +497,9 @@ extension VideoRenderer {
                     prepareAppearanceCut()
                     return
                 }
-                let fadeHeldFrame = changesImage && rate == 0 && !waking
+                let fadeHeldFrame = changesImage && rate == 0 && !waking && !AppearanceTransition.reduceMotion
                 if fadeHeldFrame {
-                    appearanceTransition.begin(on: displayLayer, renderer: renderer)
+                    appearanceTransition.begin(on: displayLayer, pixels: renderer.displayedPixelBuffer())
                 } else {
                     appearanceTransition.cancel()
                 }

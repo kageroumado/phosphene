@@ -765,7 +765,7 @@ final class VideoRenderer: @unchecked Sendable {
             let url = requestedURL ?? selector.fallback
             if !needsMatchedRecovery, reason == .reload, sameChoice, previous?.pair == nil, currentFileMatches,
                previous?.fallbackIdentity == selector.fallbackIdentity,
-               let choice = selector.choice, VideoLibrary.shared.hasPlayableVariant(asset.url, for: choice) {
+               let choice = selector.choice, selector.library.hasPlayableVariant(asset.url, for: choice) {
                 prepareNextReader()
                 return
             }

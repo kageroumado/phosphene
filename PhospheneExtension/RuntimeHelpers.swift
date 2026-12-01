@@ -1,5 +1,13 @@
 import Foundation
 import IOSurface
+import ObjectiveC
+
+/// Carries a non-Sendable value (e.g. a `CALayer`) into a `Task` without tainting the
+/// closure's isolation region. `nonisolated(unsafe)` on a local isn't enough under Swift 6.2
+/// region-based isolation — capturing the raw layer merges other (Sendable) captures like
+/// `videoURL` into a non-Sendable region, which then trips the `sending` checker across the
+/// sibling BMP-snapshot Task. Boxing makes the capture genuinely Sendable.
+struct SendableBox<T>: @unchecked Sendable { let value: T }
 
 /// Construct a WallpaperRemoteContextXPC wrapping the given CAContext ID.
 /// The real class has a `box` ivar (or offset 8 fallback) containing a

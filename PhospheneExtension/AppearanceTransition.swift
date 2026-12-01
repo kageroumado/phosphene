@@ -56,9 +56,8 @@ final nonisolated class AppearanceTransition {
         }
     }
 
-    func begin(on displayLayer: AVSampleBufferDisplayLayer, renderer: AVSampleBufferVideoRenderer) {
-        guard !Self.reduceMotion, let parent = displayLayer.superlayer,
-              let pixels = renderer.displayedPixelBuffer(), unsafe CVPixelBufferGetIOSurface(pixels) != nil,
+    func begin(on displayLayer: AVSampleBufferDisplayLayer, pixels: CVPixelBuffer?) {
+        guard let parent = displayLayer.superlayer, let pixels, unsafe CVPixelBufferGetIOSurface(pixels) != nil,
               let next = Self.makeCover(pixels, matching: displayLayer) else {
             cancel()
             return

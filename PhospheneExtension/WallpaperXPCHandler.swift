@@ -4,13 +4,6 @@ import CoreMedia
 import os
 import QuartzCore
 
-/// Carries a non-Sendable value (e.g. a `CALayer`) into a `Task` without tainting the
-/// closure's isolation region. `nonisolated(unsafe)` on a local isn't enough under Swift 6.2
-/// region-based isolation — capturing the raw layer merges other (Sendable) captures like
-/// `videoURL` into a non-Sendable region, which then trips the `sending` checker across the
-/// sibling BMP-snapshot Task. Boxing makes the capture genuinely Sendable.
-struct SendableBox<T>: @unchecked Sendable { let value: T }
-
 /// Process-wide serialization for wallpaper lifecycle XPC. Every connection gets its
 /// own `WallpaperXPCHandler`, but the Agent multiplexes desktop + Settings-preview +
 /// thumbnail connections, so lifecycle callbacks (acquire/update/invalidate/choice
