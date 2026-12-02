@@ -284,8 +284,9 @@ struct VideoLibraryRemovalTests {
         case interrupted
     }
 
+    @MainActor
     @Test(arguments: MemberVariantCase.allCases)
-    func `removing one pair member's single-video variants checks the confirmed files`(scenario: MemberVariantCase) throws {
+    func `removing one pair member's single-video variants checks the confirmed files`(scenario: MemberVariantCase) async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = VideoLibrary(documents: root)
@@ -310,13 +311,14 @@ struct VideoLibraryRemovalTests {
         let pair = AppearancePair(owner: owner, counterpart: counterpart, swapped: true, validation: validation)
         try pair.merge(in: library.videosDir) { (original, alternate) }
 
-        let removal = try pair.memberVariantRemoval(for: owner, in: library.videosDir)
+        try holdLockUntilMainQueueRuns(in: library.videosDir)
+        let removal = try await pair.memberVariantRemoval(for: owner, in: library.videosDir)
         #expect(removal.filenames == tiers.prefix(2).map(\.filename))
         switch scenario {
         case .complete: break
         case .replacedAfterConfirmation:
             try Data([3]).write(to: variants[1], options: .atomic)
-            #expect(throws: PairIssue.changed) { try removal.remove(in: library.videosDir) }
+            await #expect(throws: PairIssue.changed) { try await removal.remove(in: library.videosDir) }
             #expect(try Data(contentsOf: variants[0]) == Data([2]))
             #expect(try Data(contentsOf: variants[1]) == Data([3]))
             #expect(library.scan())
@@ -325,13 +327,14 @@ struct VideoLibraryRemovalTests {
         case .interrupted:
             try setImmutable(true, at: variants[1])
             defer { try? setImmutable(false, at: variants[1]) }
-            #expect(throws: POSIXError(.EPERM)) { try removal.remove(in: library.videosDir) }
+            await #expect(throws: POSIXError(.EPERM)) { try await removal.remove(in: library.videosDir) }
             #expect(!fm.fileExists(atPath: variants[0].path))
             #expect(library.scan())
             #expect(library.entry(for: owner)?.variants == tiers + [unrecognized])
             try setImmutable(false, at: variants[1])
         }
-        try removal.remove(in: library.videosDir)
+        try holdLockUntilMainQueueRuns(in: library.videosDir)
+        try await removal.remove(in: library.videosDir)
         #expect(library.scan())
         #expect(library.entry(for: owner)?.variants == Array(tiers.dropFirst(2)) + [unrecognized])
         #expect(try AppearancePair.read(in: library.videosDir) == [pair])
@@ -409,6 +412,135 @@ struct VideoLibraryRemovalTests {
         #expect(try Data(contentsOf: unrelated) == Data([3]))
     }
 
+    enum MissingCounterpartCase: CaseIterable {
+        case empty
+        case metadataOnly
+        case importedWithThumbnail
+        case degradedMetadataOnly
+        case degradedWithVariants
+        case mismatchedMetadata
+        case linkedMetadata
+    }
+
+    @Test(arguments: MissingCounterpartCase.allCases)
+    func `removing a pair cleans only owned counterpart remnants`(scenario: MissingCounterpartCase) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = VideoLibrary(documents: root)
+        defer { try? fm.removeItem(at: root) }
+        let owner = UUID().uuidString
+        let counterpart = UUID().uuidString
+        let original = try writeEntry(owner, in: library)
+        let tier = VideoVariant(filename: "variant_12fps.mp4", fps: 12, resolution: CGSize(width: 64, height: 48))
+        let variant = library.variantURL(for: counterpart, variant: tier)
+        let alternate = try writeEntry(counterpart, in: library, variants: scenario == .degradedWithVariants ? [tier] : nil)
+        let folder = alternate.deletingLastPathComponent()
+        let metadata = folder.appendingPathComponent("metadata.json")
+        let pair = try AppearancePair(owner: owner, counterpart: counterpart, swapped: true, validation: validate(original, alternate))
+        try pair.merge(in: library.videosDir) { (original, alternate) }
+        try fm.removeItem(at: alternate)
+        switch scenario {
+        case .empty:
+            try fm.removeItem(at: metadata)
+        case .importedWithThumbnail:
+            try Data([3]).write(to: folder.appendingPathComponent("thumbnail.jpg"))
+        case .degradedWithVariants:
+            try Data([2]).write(to: variant)
+        case .mismatchedMetadata:
+            var entry = try JSONDecoder().decode(VideoEntry.self, from: Data(contentsOf: metadata))
+            entry.filename = "replacement.mov"
+            try JSONEncoder().encode(entry).write(to: metadata, options: .atomic)
+        case .linkedMetadata:
+            try fm.linkItem(at: metadata, to: root.appendingPathComponent("linked.json"))
+        case .metadataOnly, .degradedMetadataOnly:
+            break
+        }
+
+        let savedMetadata = FileIdentity(of: metadata)
+        if scenario == .degradedMetadataOnly || scenario == .degradedWithVariants {
+            try library.removeDownloadedChoice(owner, files: [original])
+        } else {
+            try pair.remove(in: library.videosDir)
+        }
+        switch scenario {
+        case .empty, .metadataOnly, .importedWithThumbnail, .degradedMetadataOnly:
+            #expect(!fm.fileExists(atPath: folder.path))
+        case .degradedWithVariants, .mismatchedMetadata, .linkedMetadata:
+            #expect(FileIdentity(of: metadata) == savedMetadata)
+        }
+        if scenario == .degradedWithVariants {
+            #expect(try Data(contentsOf: variant) == Data([2]))
+        }
+        #expect(try AppearancePair.read(in: library.videosDir).isEmpty)
+        #expect(!fm.fileExists(atPath: original.path))
+    }
+
+    enum CounterpartRetryCase: CaseIterable {
+        case unchanged
+        case replacedDirectory
+        case replacedMetadata
+        case replacedThumbnail
+        case restoredMedia
+    }
+
+    @Test(arguments: CounterpartRetryCase.allCases)
+    func `retrying committed counterpart cleanup preserves replacements`(scenario: CounterpartRetryCase) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = VideoLibrary(documents: root)
+        defer { try? fm.removeItem(at: root) }
+        let owner = UUID().uuidString
+        let counterpart = UUID().uuidString
+        let original = try writeEntry(owner, in: library)
+        let alternate = try writeEntry(counterpart, in: library)
+        let folder = alternate.deletingLastPathComponent()
+        let metadata = folder.appendingPathComponent("metadata.json")
+        let thumbnail = folder.appendingPathComponent("thumbnail.jpg")
+        let pair = try AppearancePair(owner: owner, counterpart: counterpart, swapped: false, validation: validate(original, alternate))
+        try pair.merge(in: library.videosDir) { (original, alternate) }
+        let metadataData = try Data(contentsOf: metadata)
+        let thumbnailData = Data([3])
+        try thumbnailData.write(to: thumbnail)
+        try fm.removeItem(at: alternate)
+        let blocked = scenario == .replacedThumbnail ? thumbnail : metadata
+        try setImmutable(true, at: blocked)
+        defer { try? setImmutable(false, at: blocked) }
+
+        #expect(throws: POSIXError(.EPERM)) { try pair.remove(in: library.videosDir) }
+        let pending = try #require(AppearancePair.read(in: library.videosDir).first)
+        #expect(pending.deletionPending == true)
+        #expect(!fm.fileExists(atPath: original.path))
+        #expect(fm.fileExists(atPath: thumbnail.path) == (scenario == .replacedThumbnail))
+        try setImmutable(false, at: blocked)
+        switch scenario {
+        case .unchanged:
+            break
+        case .replacedDirectory:
+            try fm.moveItem(at: folder, to: root.appendingPathComponent("retired"))
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        case .replacedMetadata:
+            try metadataData.write(to: metadata, options: .atomic)
+        case .replacedThumbnail:
+            try thumbnailData.write(to: thumbnail, options: .atomic)
+        case .restoredMedia:
+            try Data([3]).write(to: alternate)
+        }
+
+        try pending.finishDeletion(in: library.videosDir)
+        try pending.finishDeletion(in: library.videosDir)
+        #expect(try AppearancePair.read(in: library.videosDir).isEmpty)
+        #expect(fm.fileExists(atPath: folder.path) == (scenario != .unchanged))
+        if scenario == .replacedMetadata || scenario == .replacedThumbnail || scenario == .restoredMedia {
+            #expect(try Data(contentsOf: metadata) == metadataData)
+        }
+        if scenario == .replacedThumbnail {
+            #expect(try Data(contentsOf: thumbnail) == thumbnailData)
+        }
+        if scenario == .restoredMedia {
+            #expect(try Data(contentsOf: alternate) == Data([3]))
+        }
+    }
+
     @Test(arguments: [false, true])
     func `a staging failure preserves the pair and allows an explicit retry`(secondMember: Bool) throws {
         let fm = FileManager.default
@@ -458,6 +590,25 @@ struct VideoLibraryRemovalTests {
             alternate: #require(FileIdentity(of: alternate)),
             frameTicks: 1, timescale: fps, frameCount: 1, commonSyncFrames: [0],
         )
+    }
+
+    @MainActor
+    private func holdLockUntilMainQueueRuns(in directory: URL) throws {
+        let fd = unsafe open(directory.path, O_RDONLY)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            close(fd)
+            throw POSIXError(code)
+        }
+        let heartbeat = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { heartbeat.signal() }
+        DispatchQueue.global().async {
+            // Release the lock even when a regression blocks the main queue.
+            let result = heartbeat.wait(timeout: .now() + 5)
+            #expect(result == .success)
+            close(fd)
+        }
     }
 
     private func setImmutable(_ immutable: Bool, at url: URL) throws {

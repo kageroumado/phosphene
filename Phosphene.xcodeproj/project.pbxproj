@@ -66,6 +66,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AppearancePair.swift,
+				AppearanceTransition.swift,
 				CachedFrame.swift,
 				ExternalWallpaperToneMap.swift,
 				FileIdentity.swift,
@@ -73,12 +74,21 @@
 				GeometryVerdict.swift,
 				LegacyStillProvenance.swift,
 				Logging.swift,
+				MatchedFrameBlender.swift,
+				MatchedFrameStream.swift,
+				MovingAppearance.swift,
 				PairRendition.swift,
 				PlaybackModel.swift,
 				PlaybackPolicy.swift,
 				RampMath.swift,
+				RuntimeHelpers.swift,
+				SnapshotCreation.swift,
+				StillFrame.swift,
 				VariantSelection.swift,
 				VideoLibrary.swift,
+				"VideoRenderer+Appearance.swift",
+				"VideoRenderer+Playback.swift",
+				VideoRenderer.swift,
 				VideoVariant.swift,
 			);
 			target = 7E5700000000000000000A03 /* PhospheneTests */;
