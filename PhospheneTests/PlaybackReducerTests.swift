@@ -394,6 +394,19 @@ struct PlaybackReducerTests {
     }
 
     @Test
+    func `each shuffle tile resolves to its own pick`() {
+        let calm = shuffleChoiceID(forCollection: UUID().uuidString)
+        let state = run([
+            acquire(desktop, shuffleChoiceID), acquire(otherDisplay, calm),
+            .shufflePicked("X"), .shufflePicked("C", choice: calm),
+        ])
+        let displays = PlaybackReducer.published(state).displays
+        #expect(displays.map(\.videoID) == ["X", "C"])
+        let removed = run([.videoRemoved("C")], from: state)
+        #expect(removed.shufflePicks == [shuffleChoiceID: "X"])
+    }
+
+    @Test
     func `repeated lock state leaves state unchanged`() {
         let locked = run([acquire(desktop), .screenLockChanged(true)])
         #expect(run([.screenLockChanged(true)], from: locked) == locked)

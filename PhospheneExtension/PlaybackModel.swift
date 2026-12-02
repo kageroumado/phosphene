@@ -4,6 +4,35 @@ import Foundation
 /// "rotate through the library" rather than one fixed video.
 let shuffleChoiceID = "shuffle-all"
 
+/// The Shuffle tile of one collection's group rotates through that collection only.
+nonisolated func shuffleChoiceID(forCollection id: String) -> String {
+    "shuffle-\(id)"
+}
+
+/// The collection a Shuffle tile rotates through; nil for Shuffle All and for videos.
+nonisolated func shuffledCollectionID(_ choice: String?) -> String? {
+    guard let choice, choice.hasPrefix("shuffle-") else { return nil }
+    let id = String(choice.dropFirst("shuffle-".count))
+    return UUID(uuidString: id) == nil ? nil : id
+}
+
+/// Whether a choice is a Shuffle tile rather than one video.
+nonisolated func isShuffleChoice(_ choice: String?) -> Bool {
+    choice == shuffleChoiceID || shuffledCollectionID(choice) != nil
+}
+
+/// Where a Shuffle tile's pick is saved. Shuffle All keeps the keys it has always used,
+/// so an update keeps its pick.
+nonisolated enum ShuffleKeys {
+    static func pick(_ choice: String) -> String {
+        choice == shuffleChoiceID ? "shufflePick" : "shufflePick.\(choice)"
+    }
+
+    static func lastAdvance(_ choice: String) -> String {
+        choice == shuffleChoiceID ? "shuffleLastAdvance" : "shuffleLastAdvance.\(choice)"
+    }
+}
+
 /// Identifies one hosted wallpaper surface: a distinct `CAContext` that WallpaperAgent
 /// hosts in one `CALayerHost`. There is one per WallpaperID UUID, i.e. one per Space,
 /// per lock-screen surface, and per Settings preview. A `CAContext` can be hosted in
@@ -134,8 +163,8 @@ nonisolated struct PlaybackState: Equatable, Sendable {
     var displaysAsleep = false
     var prefs = PlaybackPrefs()
     var power = PowerState()
-    /// The video the shuffle choice currently resolves to.
-    var shufflePick: String?
+    /// The video each Shuffle tile currently resolves to, by its choice.
+    var shufflePicks: [String: String] = [:]
     /// The video of the most recently acquired desktop surface. Outlives the surface,
     /// so the menu bar and snapshot requests still have an answer while every display
     /// is asleep and torn down.
@@ -156,7 +185,7 @@ nonisolated enum PlaybackEvent: Sendable, CustomStringConvertible {
     case displaysAsleepChanged(Bool)
     case prefsLoaded(PlaybackPrefs)
     case powerChanged(PowerState)
-    case shufflePicked(String?)
+    case shufflePicked(String?, choice: String = shuffleChoiceID)
     case videoRemoved(String)
 
     static func agentUpdate(wallpaperUUID: UUID?, resolved key: SurfaceKey?, mode: PresentationMode, activity: ActivityState) -> Self? {
@@ -176,7 +205,7 @@ nonisolated enum PlaybackEvent: Sendable, CustomStringConvertible {
         case let .displaysAsleepChanged(asleep): "displaysAsleepChanged(\(asleep))"
         case .prefsLoaded: "prefsLoaded"
         case let .powerChanged(power): "powerChanged(\(power))"
-        case let .shufflePicked(id): "shufflePicked(\(id ?? "none"))"
+        case let .shufflePicked(id, choice): "shufflePicked(\(choice): \(id ?? "none"))"
         case let .videoRemoved(id): "videoRemoved(\(id))"
         }
     }
@@ -240,8 +269,8 @@ nonisolated enum PlaybackReducer {
         case let .powerChanged(power):
             next.power = power
             next.setRamps { _ in false }
-        case let .shufflePicked(id):
-            next.pickShuffle(id)
+        case let .shufflePicked(id, choice):
+            next.pickShuffle(id, for: choice)
         case let .videoRemoved(id):
             next.forget(videoID: id)
         }
@@ -304,9 +333,10 @@ nonisolated enum PlaybackReducer {
         )
     }
 
-    /// The video a choice plays: the shuffle choice resolves to the current pick.
+    /// The video a choice plays: a Shuffle tile resolves to its current pick.
     static func resolve(_ choice: String?, in state: PlaybackState) -> String? {
-        choice == shuffleChoiceID ? state.shufflePick : choice
+        guard let choice, isShuffleChoice(choice) else { return choice }
+        return state.shufflePicks[choice]
     }
 }
 
@@ -376,10 +406,10 @@ private nonisolated extension PlaybackState {
         setRamps { _ in coverageChanged }
     }
 
-    mutating func pickShuffle(_ id: String?) {
-        guard id == nil || shufflePick != id else { return }
-        shufflePick = id
-        if surfaces.values.contains(where: { $0.role == .desktop && $0.choice == shuffleChoiceID }) {
+    mutating func pickShuffle(_ id: String?, for choice: String) {
+        guard id == nil || shufflePicks[choice] != id else { return }
+        shufflePicks[choice] = id
+        if surfaces.values.contains(where: { $0.role == .desktop && $0.choice == choice }) {
             lastVideoID = id
         }
         setRamps { _ in false }
@@ -389,9 +419,7 @@ private nonisolated extension PlaybackState {
         if lastVideoID == id {
             lastVideoID = nil
         }
-        if shufflePick == id {
-            shufflePick = nil
-        }
+        shufflePicks = shufflePicks.filter { $0.value != id }
         setRamps { _ in false }
     }
 
