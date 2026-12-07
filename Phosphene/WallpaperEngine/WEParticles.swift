@@ -6,6 +6,9 @@ import simd
 /// Covers the 2D building blocks (sphere/box emitters, the random initializers,
 /// movement, fades, size and color change, rotation, oscillation, turbulence,
 /// vortex and control-point attraction); unknown entries are skipped.
+///
+/// The simulation runs in the object's own space; the renderer places it in the
+/// scene with the object's origin, rotation and scale.
 final nonisolated class WEParticleSystem {
     struct Particle {
         var position: SIMD2<Float>
@@ -33,6 +36,9 @@ final nonisolated class WEParticleSystem {
     private let initializers: [[String: Any]]
     private let operators: [[String: Any]]
     private let maxCount: Int
+    /// Each control point's position in the object's space, by index; `nil` for one
+    /// that follows the pointer.
+    private let controlPoints: [SIMD2<Float>?]
     private let seed: UInt64
     private var random: SplitMix
     private var time: Double = 0
@@ -50,12 +56,51 @@ final nonisolated class WEParticleSystem {
         operators = definition["operator"] as? [[String: Any]] ?? []
         let count = WEJSON.int(definition["maxcount"], in: 1 ... WELimit.particles, default: 100)
         maxCount = Int(clamping: Float(count) * layer.countMultiplier, to: 1 ... WELimit.particles)
+        controlPoints = Self.controlPoints(of: layer)
         self.seed = seed
         random = SplitMix(seed: seed)
         spawnDebt = Array(repeating: 0, count: emitters.count)
         startTime = min(WELimit.particleStart, max(0, Double(WEJSON.float(definition["starttime"], default: 0))))
         animationMode = definition["animationmode"] as? String ?? "sequence"
         sequenceMultiplier = WEJSON.float(definition["sequencemultiplier"], default: 1)
+    }
+
+    /// Wallpaper Engine's control points per system.
+    static let controlPointCount = 8
+
+    private enum ControlPointFlag {
+        static let followsPointer = 1
+        static let sceneSpace = 2
+    }
+
+    /// Where each control point sits in the object's space. A point starts at its
+    /// `offset`; the object's `controlpointN` replaces that, and a point flagged as
+    /// scene space is given in scene units, so it is mapped back through the object's
+    /// placement. Points the definition does not list sit at the object's origin.
+    ///
+    /// A point that follows the pointer has no position, since a video has no
+    /// pointer: the pull, push or swirl tied to it is off, as in Wallpaper Engine
+    /// while the cursor is away from the particles.
+    static func controlPoints(of layer: WEScene.ParticleLayer) -> [SIMD2<Float>?] {
+        let entries = layer.definition["controlpoint"] as? [[String: Any]] ?? []
+        var points: [SIMD2<Float>?] = (0 ..< controlPointCount).map { layer.controlPointOverrides[$0] ?? .zero }
+        for entry in entries {
+            let index = WEJSON.int(entry["id"], in: 0 ... controlPointCount - 1, default: 0)
+            let flags = WEJSON.int(entry["flags"], in: 0 ... Int(Int32.max), default: 0)
+            guard flags & ControlPointFlag.followsPointer == 0 else {
+                points[index] = nil
+                continue
+            }
+            let offset = WEJSON.vector(entry["offset"], count: 2, default: [0, 0])
+            let point = layer.controlPointOverrides[index] ?? SIMD2(offset[0], offset[1])
+            points[index] = flags & ControlPointFlag.sceneSpace == 0
+                ? point : layer.placement.local(fromScene: point) ?? .zero
+        }
+        return points
+    }
+
+    private func controlPoint(_ value: Any?) -> SIMD2<Float>? {
+        controlPoints[WEJSON.int(value, in: 0 ... Self.controlPointCount - 1, default: 0)]
     }
 
     /// Clear and restart the clock at `time` (the system then pre-simulates its own
@@ -248,18 +293,45 @@ final nonisolated class WEParticleSystem {
                     * 2 * .pi
                 particle.velocity += SIMD2(cos(angle) * mask[0], sin(angle) * mask[1]) * speed * delta * 0.1
             case "vortex":
-                let speed = WEJSON.float(item["speedinner"], default: 50)
-                let relative = particle.position
-                particle.velocity += SIMD2(-relative.y, relative.x) / max(simd_length(relative), 1) * speed * delta
+                swirl(&particle, around: controlPoint(item["controlpoint"]), item, delta: delta)
             case "controlpointattract":
-                let scale = WEJSON.float(item["scale"], default: 1)
-                let relative = -particle.position
-                particle.velocity += relative / max(simd_length(relative), 1) * scale * delta
+                attract(&particle, to: controlPoint(item["controlpoint"]), item, delta: delta)
             default:
                 continue
             }
         }
         particle.position += offset * delta
+    }
+
+    /// A turn around the control point, shifted by `offset`.
+    private func swirl(_ particle: inout Particle, around point: SIMD2<Float>?, _ item: [String: Any], delta: Float) {
+        guard let point else { return }
+        let speed = WEJSON.float(item["speedinner"], default: 50)
+        let offset = WEJSON.vector(item["offset"], count: 2, default: [0, 0])
+        let relative = particle.position - point - SIMD2(offset[0], offset[1])
+        particle.velocity += SIMD2(-relative.y, relative.x) / max(simd_length(relative), 1) * speed * delta
+    }
+
+    /// Wallpaper Engine's `controlpointattract`: a pull toward the point (a push
+    /// away when `scale` is negative) that fades to nothing at `threshold`. Flag 2,
+    /// on by default, keeps a pull from carrying a particle past the point; flag 1
+    /// ends a particle that comes within `deletethreshold`.
+    private func attract(_ particle: inout Particle, to point: SIMD2<Float>?, _ item: [String: Any], delta: Float) {
+        guard let point else { return }
+        let scale = WEJSON.float(item["scale"], default: 512)
+        let threshold = WEJSON.float(item["threshold"], default: 512)
+        let flags = WEJSON.int(item["flags"], in: 0 ... Int(Int32.max), default: 2)
+        let toward = point - particle.position
+        let distance = simd_length(toward)
+        guard threshold > distance, distance > .leastNormalMagnitude else { return }
+        var force = (1 - distance / threshold) * scale * delta
+        if flags & 2 != 0, distance < force {
+            force = distance
+        }
+        particle.velocity += toward / distance * force
+        if flags & 1 != 0, distance <= WEJSON.float(item["deletethreshold"], default: 15) {
+            particle.age = particle.lifetime
+        }
     }
 
     private func rampProgress(_ item: [String: Any], life: Float) -> Float {

@@ -30,6 +30,18 @@ nonisolated struct WEScene {
         var origin: SIMD2<Float>
         var scale: SIMD2<Float>
         var angle: Float
+
+        /// A point in scene units, in the object's own space: the inverse of
+        /// placing a local point at `origin + rotate(angle, point * scale)`.
+        /// `nil` when the scale collapses an axis.
+        func local(fromScene point: SIMD2<Float>) -> SIMD2<Float>? {
+            let offset = point - origin
+            let cosine = cos(angle)
+            let sine = sin(angle)
+            let unrotated = SIMD2(offset.x * cosine + offset.y * sine, -offset.x * sine + offset.y * cosine)
+            let local = unrotated / scale
+            return local.x.isFinite && local.y.isFinite ? local : nil
+        }
     }
 
     struct ImageLayer {
@@ -61,6 +73,9 @@ nonisolated struct WEScene {
         var lifetimeMultiplier: Float
         var rateMultiplier: Float
         var colorOverride: SIMD3<Float>?
+        /// The object's `controlpointN` overrides by index: each replaces that control
+        /// point's offset, in the space its flags name.
+        var controlPointOverrides: [Int: SIMD2<Float>] = [:]
     }
 
     enum Layer {
@@ -273,6 +288,12 @@ nonisolated struct WEScene {
         let colorOverride = instance["color"].flatMap {
             WEJSON.floats($0, properties: properties)
         }.flatMap { $0.count >= 3 ? SIMD3($0[0], $0[1], $0[2]) : nil }
+        var controlPointOverrides: [Int: SIMD2<Float>] = [:]
+        for index in 0 ..< WEParticleSystem.controlPointCount {
+            if let value = WEJSON.floats(instance["controlpoint\(index)"], properties: properties), value.count >= 2 {
+                controlPointOverrides[index] = SIMD2(value[0], value[1])
+            }
+        }
         return ParticleLayer(
             name: object["name"] as? String ?? "",
             placement: placement(of: object, properties: properties),
@@ -285,6 +306,7 @@ nonisolated struct WEScene {
             lifetimeMultiplier: multiplier("lifetime"),
             rateMultiplier: multiplier("rate"),
             colorOverride: colorOverride,
+            controlPointOverrides: controlPointOverrides,
         )
     }
 }

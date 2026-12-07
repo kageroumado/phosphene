@@ -219,6 +219,75 @@ struct WallpaperEngineTests {
         #expect(system.particles.filter { !$0.position.x.isFinite }.isEmpty)
     }
 
+    private func particleLayer(
+        _ definition: [String: Any], placement: WEScene.Placement = .init(origin: .zero, scale: .one, angle: 0),
+        controlPointOverrides: [Int: SIMD2<Float>] = [:],
+    ) -> WEScene.ParticleLayer {
+        WEScene.ParticleLayer(
+            name: "", placement: placement, definition: definition,
+            material: WEScene.Pass(shader: "s", combos: [:], textures: [], constants: [:], blending: "additive", target: nil, binds: []),
+            countMultiplier: 1, sizeMultiplier: 1, alphaMultiplier: 1, speedMultiplier: 1,
+            lifetimeMultiplier: 1, rateMultiplier: 1, colorOverride: nil, controlPointOverrides: controlPointOverrides,
+        )
+    }
+
+    /// Letter II (Workshop 3050040845): a bird system turned 176.5° whose control
+    /// points are scene coordinates set by the object's `instanceoverride`.
+    @Test
+    func `scene-space control points are mapped into the object's space`() throws {
+        let layer = particleLayer(
+            [
+                "controlpoint": [
+                    ["id": 1, "flags": 1, "offset": "5 5 0"],
+                    ["id": 2, "flags": 2, "offset": "0 -500 0"],
+                    ["id": 3, "flags": 0, "offset": "10 20 0"],
+                ],
+            ],
+            placement: .init(origin: SIMD2(100, 200), scale: SIMD2(2, 2), angle: .pi),
+            controlPointOverrides: [2: SIMD2(300, 400)],
+        )
+        let points = WEParticleSystem.controlPoints(of: layer)
+        #expect(points.count == WEParticleSystem.controlPointCount)
+        #expect(points[0] == .zero)
+        #expect(points[1] == nil)
+        let scene = try #require(points[2])
+        // (300, 400) − (100, 200) = (200, 200), turned back by π and halved.
+        #expect(abs(scene.x + 100) < 0.001 && abs(scene.y + 100) < 0.001)
+        #expect(points[3] == SIMD2(10, 20))
+    }
+
+    /// One particle at the origin moving along +x, with a pushing control point.
+    private func pushedParticle(controlPoint: String, threshold: Float) throws -> WEParticleSystem.Particle {
+        let layer = particleLayer([
+            "maxcount": 1,
+            "controlpoint": [["id": 2, "offset": controlPoint]],
+            "emitter": [["name": "sphererandom", "rate": 1_000, "distancemin": 0, "distancemax": 0]],
+            "initializer": [
+                ["name": "lifetimerandom", "min": 10, "max": 10],
+                ["name": "velocityrandom", "min": "100 0 0", "max": "100 0 0"],
+            ],
+            "operator": [
+                ["name": "movement"],
+                ["name": "controlpointattract", "controlpoint": 2, "scale": -500, "threshold": threshold],
+            ],
+        ])
+        let system = WEParticleSystem(layer: layer, seed: 1)
+        system.reset(to: 0)
+        system.step(to: 0.5, frame: 1 / 30)
+        return try #require(system.particles.first)
+    }
+
+    @Test
+    func `a control point pushes only particles inside its threshold`() throws {
+        let far = try pushedParticle(controlPoint: "0 -1000 0", threshold: 512)
+        #expect(far.velocity == SIMD2(100, 0))
+        #expect(far.position.y == 0)
+
+        let near = try pushedParticle(controlPoint: "0 -100 0", threshold: 512)
+        #expect(near.velocity.y > 0)
+        #expect(near.position.y > 0)
+    }
+
     // MARK: - Textures
 
     @Test
