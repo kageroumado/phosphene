@@ -94,7 +94,7 @@ final nonisolated class WEParticleSystem {
             let offset = WEJSON.vector(entry["offset"], count: 2, default: [0, 0])
             let point = layer.controlPointOverrides[index] ?? SIMD2(offset[0], offset[1])
             points[index] = flags & ControlPointFlag.sceneSpace == 0
-                ? point : layer.placement.local(fromScene: point) ?? .zero
+                ? point : layer.placement.local(fromScene: point)
         }
         return points
     }
@@ -323,15 +323,15 @@ final nonisolated class WEParticleSystem {
         let flags = WEJSON.int(item["flags"], in: 0 ... Int(Int32.max), default: 2)
         let toward = point - particle.position
         let distance = simd_length(toward)
+        if flags & 1 != 0, distance <= WEJSON.float(item["deletethreshold"], default: 15) {
+            particle.age = particle.lifetime
+        }
         guard threshold > distance, distance > .leastNormalMagnitude else { return }
         var force = (1 - distance / threshold) * scale * delta
         if flags & 2 != 0, distance < force {
             force = distance
         }
         particle.velocity += toward / distance * force
-        if flags & 1 != 0, distance <= WEJSON.float(item["deletethreshold"], default: 15) {
-            particle.age = particle.lifetime
-        }
     }
 
     private func rampProgress(_ item: [String: Any], life: Float) -> Float {

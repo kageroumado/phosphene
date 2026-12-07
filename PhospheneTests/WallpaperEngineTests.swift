@@ -256,6 +256,15 @@ struct WallpaperEngineTests {
         #expect(points[3] == SIMD2(10, 20))
     }
 
+    @Test
+    func `a quarter turn with uneven scale maps a scene point back exactly`() throws {
+        let placement = WEScene.Placement(origin: SIMD2(100, 200), scale: SIMD2(2, 4), angle: .pi / 2)
+        let local = try #require(placement.local(fromScene: SIMD2(300, 400)))
+        // (200, 200) turned back a quarter turn is (200, −200), then divided by (2, 4).
+        #expect(abs(local.x - 100) < 0.001 && abs(local.y + 50) < 0.001)
+        #expect(WEScene.Placement(origin: .zero, scale: SIMD2(0, 1), angle: 0).local(fromScene: SIMD2(1, 1)) == nil)
+    }
+
     /// One particle at the origin moving along +x, with a pushing control point.
     private func pushedParticle(controlPoint: String, threshold: Float) throws -> WEParticleSystem.Particle {
         let layer = particleLayer([
