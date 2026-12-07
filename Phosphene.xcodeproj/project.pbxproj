@@ -59,6 +59,7 @@
 				HDRMode.swift,
 				LegacyStillProvenance.swift,
 				VideoVariant.swift,
+				VideoCollection.swift,
 			);
 			target = AA9B91C82E900B9E008812A9 /* Phosphene */;
 		};
@@ -90,6 +91,7 @@
 				"VideoRenderer+Playback.swift",
 				VideoRenderer.swift,
 				VideoVariant.swift,
+				VideoCollection.swift,
 			);
 			target = 7E5700000000000000000A03 /* PhospheneTests */;
 		};

@@ -105,6 +105,7 @@ private struct LibraryRoot: View {
             VideoPairSheet(selection: selection, completed: store.completePairEdit)
         }
         .quickLookPreview($store.quickLookURL, in: store.quickLookURLs)
+        .modifier(CollectionDeletePrompt())
         .alert(store.pendingDelete?.title ?? "", isPresented: $store.isConfirmingDelete) {
             Button(store.pendingDelete?.isSinglePair == true ? "Delete Pair" : "Delete", role: .destructive) {
                 store.confirmDelete()
@@ -215,6 +216,8 @@ private struct LibraryDetail: View {
             String(localized: "Light/Dark Pairs")
         case .inUse:
             String(localized: "In Use")
+        case let .collection(id):
+            store.collections.first { $0.id == id }?.name ?? String(localized: "Collection")
         case .workshopAll:
             String(localized: "Wallpaper Engine")
         case .workshopReady:
@@ -438,6 +441,14 @@ private struct VideoEmptyState: View {
             } actions: {
                 Button("All Videos") { store.section = .allVideos }
             }
+        case .collection:
+            ContentUnavailableView {
+                Label("No Videos in This Collection", systemImage: "rectangle.stack")
+            } description: {
+                Text("In All Videos, Control-click videos and choose Add to Collection.")
+            } actions: {
+                Button("All Videos") { store.section = .allVideos }
+            }
         case .inUse:
             ContentUnavailableView {
                 Label("No Wallpaper in Use", systemImage: "play.rectangle")
@@ -539,6 +550,9 @@ struct LibraryCommands: Commands {
                 .disabled(store == nil)
             Button("Add Wallpaper Engine Folder…") { store?.addFolder() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("New Collection") { store?.newCollection() }
+                .keyboardShortcut("n")
                 .disabled(store == nil)
             Button("Custom Conversion…") { openWindow(id: "custom-conversion") }
             Button("Light/Dark Pair Converter…") { openWindow(value: PairConverterRequest.blank) }

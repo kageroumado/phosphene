@@ -31,6 +31,8 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
 
     var items = [SettingsItem]()
     var thumbnailURLs = [URL]()
+    var itemsByID = [String: SettingsItem]()
+    var thumbnailsByID = [String: URL]()
 
     for (entry, record) in choices {
         guard let (item, thumbnail) = await makeVideoItem(
@@ -38,10 +40,15 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
         ) else { continue }
         thumbnailURLs.append(thumbnail)
         items.append(item)
+        itemsByID[entry.id] = item
+        thumbnailsByID[entry.id] = thumbnail
     }
 
     if items.count >= 2 {
         items.append(makeShuffleItem(
+            choice: shuffleChoiceID,
+            name: String(localized: "Shuffle All"),
+            description: String(localized: "Rotate through your video wallpapers"),
             bundleID: bundleID,
             thumbnailURLs: thumbnailURLs,
             contextMenu: addVideoMenu,
@@ -66,8 +73,12 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
         thumbnail: nil,
     )
 
+    let collectionGroups = makeCollectionGroups(
+        itemsByID: itemsByID, thumbnailsByID: thumbnailsByID, library: library, bundleID: bundleID, contextMenu: addVideoMenu,
+    )
+
     let viewModel = SettingsViewModel(
-        groups: [group],
+        groups: [group] + collectionGroups,
         refreshPolicy: .default,
         isModificationDisabled: false,
     )
@@ -81,6 +92,51 @@ func buildSettingsViewModelsXPC() async -> AnyObject? {
     )
 
     return remapToRealXPC(viewModels)
+}
+
+/// One group per collection, ending in its own Shuffle tile from two videos up. An empty
+/// collection gets no group: the host can cache an empty one (issue #27).
+private func makeCollectionGroups(
+    itemsByID: [String: SettingsItem], thumbnailsByID: [String: URL], library: VideoLibrary,
+    bundleID: String, contextMenu: ContextMenu,
+) -> [SettingsGroup] {
+    let choiceIDs = Set(itemsByID.keys)
+    let pairs = (try? AppearancePair.read(in: library.videosDir)) ?? []
+    return VideoCollection.read(in: library.videosDir).enumerated().compactMap { index, collection in
+        let members = collection.choices(among: choiceIDs, pairs: pairs)
+        var items = members.enumerated().compactMap { position, id in
+            itemsByID[id].map { item in
+                var item = item
+                item.sortOrder = position
+                // Removing a tile deletes the video, which nobody expects from a collection.
+                item.disposability = .none
+                return item
+            }
+        }
+        guard !items.isEmpty else { return nil }
+        if items.count >= 2 {
+            items.append(makeShuffleItem(
+                choice: shuffleChoiceID(forCollection: collection.id),
+                name: String(localized: "Shuffle \(collection.name)"),
+                description: String(localized: "Rotate through the videos in \(collection.name)"),
+                bundleID: bundleID,
+                thumbnailURLs: members.compactMap { thumbnailsByID[$0] },
+                contextMenu: contextMenu,
+            ))
+        }
+        return SettingsGroup(
+            id: GroupID(id: "collection-\(collection.id)"),
+            items: items,
+            localizedName: String(localized: "Phosphene — \(collection.name)"),
+            disposability: .none,
+            sortOrder: -99 + index,
+            sortID: GroupSortID(id: "com.apple.wallpaper.aerials"),
+            allChoiceID: nil,
+            shouldHideItemLabels: false,
+            contextMenu: contextMenu,
+            thumbnail: nil,
+        )
+    }
 }
 
 private func makeVideoItem(
@@ -228,14 +284,16 @@ enum ShuffleFrequencyID: String, CaseIterable {
 
 /// A "Shuffle" choice modeled on Apple's aerial shuffle tiles: a composite
 /// shuffleImages thumbnail plus a frequency picker in the choice's settings header.
-private func makeShuffleItem(bundleID: String, thumbnailURLs: [URL], contextMenu: ContextMenu) -> SettingsItem {
+private func makeShuffleItem(
+    choice: String, name: String, description: String, bundleID: String, thumbnailURLs: [URL], contextMenu: ContextMenu,
+) -> SettingsItem {
     let choiceID = ChoiceID(
-        id: shuffleChoiceID,
+        id: choice,
         descriptor: ChoiceIDDescriptor(
             provider: ChoiceProviderID(rawValue: bundleID),
-            identifier: shuffleChoiceID,
+            identifier: choice,
             files: [],
-            configuration: Data(shuffleChoiceID.utf8),
+            configuration: Data(choice.utf8),
         ),
     )
     let frequencyPicker = MenuPickerOption(
@@ -256,14 +314,14 @@ private func makeShuffleItem(bundleID: String, thumbnailURLs: [URL], contextMenu
     )
     return SettingsItem(
         id: choiceID,
-        localizedName: String(localized: "Shuffle All"),
+        localizedName: name,
         thumbnail: .shuffleImages(urls: thumbnailURLs),
         choice: ChoiceDescriptor(
             id: choiceID,
             provider: ChoiceProviderID(rawValue: bundleID),
-            identifier: shuffleChoiceID,
-            name: String(localized: "Shuffle All"),
-            localizedDescription: String(localized: "Rotate through your video wallpapers"),
+            identifier: choice,
+            name: name,
+            localizedDescription: description,
             thumbnail: .shuffleImages(urls: thumbnailURLs),
             isDownloaded: true,
             options: [.picker(frequencyPicker)],
