@@ -1,6 +1,7 @@
 import AppKit
 import ExtensionFoundation
 import Foundation
+import os
 
 @main
 final class PhospheneExtension: NSObject, AppExtension {
@@ -15,6 +16,7 @@ final class PhospheneExtension: NSObject, AppExtension {
             verifyRuntimeLayout()
             VideoLibrary.shared.scan()
             observeLibraryChanges()
+            VideoRenderer.loopEnding.withLock { $0 = { ShuffleController.shared.loopEnding(on: $0, choice: $1) } }
             // Push current view models shortly after launch: the extension is only
             // ever spawned by a host connection, and the host's disk cache may
             // predate library changes made while no extension process was alive to

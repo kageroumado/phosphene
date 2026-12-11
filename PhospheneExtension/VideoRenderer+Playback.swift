@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import os
 
 extension VideoRenderer {
     // MARK: - Targets
@@ -16,6 +17,7 @@ extension VideoRenderer {
         if displayLayer.preferredDynamicRange != dynamicRange {
             displayLayer.preferredDynamicRange = dynamicRange
             spareLayer?.preferredDynamicRange = dynamicRange
+            crossfadeLayer?.preferredDynamicRange = dynamicRange
             appearanceTransition.updateDynamicRange(dynamicRange)
             if target.policy == .paused {
                 refreshDeepPausedFrame()
@@ -310,6 +312,10 @@ extension VideoRenderer {
     }
 
     func releaseReaders() {
+        // A crossfade can't outlive the readers; finish the switch it started without one.
+        if let selector = cancelCrossfade() {
+            switchVideo(selector: selector)
+        }
         cancelPairRefill()
         feedGeneration &+= 1
         renderer.stopRequestingMediaData()
@@ -323,6 +329,10 @@ extension VideoRenderer {
     /// Error recovery clears the displayed image and starts at time zero.
     private func recreatePlayback(resumingAt resumeTime: CMTime? = nil) {
         traceLog("  [recreatePlayback #\(debugID)] seamless=\(resumeTime != nil) asset=\(asset.url.lastPathComponent)")
+        // Recovery restarts the clock under a running crossfade; finish its switch as a cut.
+        if resumeTime == nil, let selector = cancelCrossfade() {
+            switchVideo(selector: selector)
+        }
         renderer.stopRequestingMediaData()
         currentReader?.cancelReading()
         currentReader = nil
@@ -354,6 +364,9 @@ extension VideoRenderer {
             ptsOffset = .zero
         }
         CMTimebaseSetTime(timebase, time: lastEnqueuedEnd)
+        if resumeTime == nil {
+            schedulePlaythroughCheck(loopStart: .zero)
+        }
         recordSnapshotSource(at: lastEnqueuedEnd)
         if resumeTime == nil {
             enqueueRestartFrame(firstFrame(from: output).map(offsetTimingForLoop))
@@ -391,6 +404,13 @@ extension VideoRenderer {
         cancelDeepPauseTimer()
         flushInFlight = true
         appearanceTransition.cancel()
+        revealAfterRestart = dissolveNextRestart && hasStarted
+        dissolveNextRestart = false
+        if revealAfterRestart {
+            let pixels = renderer.displayedPixelBuffer()
+            appearanceTransition.begin(on: displayLayer, pixels: pixels)
+            traceLog("  [restart #\(debugID)] dissolving from \(pixels == nil ? "nothing (cut)" : "the displayed frame")")
+        }
         if isPaused, allowsSelectionPlayback, variantSelector?.pair != nil {
             cancelRamp()
         }
@@ -412,6 +432,13 @@ extension VideoRenderer {
 
     private func finishRestart(_ reason: SourceChange) {
         flushInFlight = false
+        // Runs after the first frame is queued, or after a failure, which leaves the old frame.
+        defer {
+            if revealAfterRestart {
+                revealAfterRestart = false
+                appearanceTransition.reveal(on: queue, over: Self.dissolveDuration)
+            }
+        }
         guard isRunning else { return }
         traceLog("  [restart #\(debugID)] FLUSH-CB on queue: flushInFlight→false, pending=\(pendingRestart != nil), asset=\(asset.url.lastPathComponent), isRunning=\(isRunning)")
         // Switches arrived during the flush → do exactly one more restart to
@@ -435,6 +462,7 @@ extension VideoRenderer {
         ptsOffset = .zero
         lastEnqueuedEnd = .zero
         CMTimebaseSetTime(timebase, time: .zero)
+        schedulePlaythroughCheck(loopStart: .zero)
         recordSnapshotSource(at: .zero)
 
         // Enqueue the first (IDR) frame while the clock is still frozen, exactly
@@ -517,6 +545,16 @@ extension VideoRenderer {
         nextFile = nil
     }
 
+    /// A reader of `track`'s compressed samples, not yet started.
+    static func makeReader(for asset: AVAsset, track: AVAssetTrack) -> (AVAssetReader, AVAssetReaderTrackOutput)? {
+        guard let reader = try? AVAssetReader(asset: asset) else { return nil }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        return (reader, output)
+    }
+
     private func preloadLoopReader(for url: URL) -> Bool {
         guard let identity = FileIdentity(of: url) else { return false }
         if (nextReader?.asset as? AVURLAsset)?.url == url, nextFile == identity {
@@ -528,13 +566,9 @@ extension VideoRenderer {
         let nextAsset = sameFile ? asset : AVURLAsset(url: url)
         guard let track = sameFile ? videoTrack : Self.loadFirstVideoTrackBlocking(nextAsset),
               FileIdentity(of: url) == identity,
-              let reader = try? AVAssetReader(asset: nextAsset) else {
+              let (reader, output) = Self.makeReader(for: nextAsset, track: track) else {
             return false
         }
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { return false }
-        reader.add(output)
         nextReader = reader
         nextOutput = output
         nextFile = identity
@@ -603,15 +637,98 @@ extension VideoRenderer {
         feedFromCurrentReader()
     }
 
-    // MARK: - Playback Loop
+    // MARK: - Playthrough
 
-    func cancelPairRefill() {
-        guard let timer = pairRefill else { return }
-        pairRefill = nil
+    /// How long a dissolving switch takes to reveal the new source.
+    static let dissolveDuration: TimeInterval = 1.2
+
+    /// How long before a loop ends the playthrough check runs: room for the crossfade it
+    /// may start, plus opening the next video, to finish before the loop does.
+    static let playthroughLead = CMTime(seconds: dissolveDuration + 0.25, preferredTimescale: 600)
+
+    /// Called just before a loop of `choice` ends. Set once at launch; nil in tests.
+    static let loopEnding = OSAllocatedUnfairLock<(@Sendable (VideoRenderer, String) -> Void)?>(initialState: nil)
+
+    /// Report to `loopEnding` just before each loop of the current source ends, starting
+    /// with the loop that begins at `loopStart`. Call when a source starts on the
+    /// timebase. The timer runs on the timebase, so it waits out pauses.
+    func schedulePlaythroughCheck(loopStart: CMTime) {
+        cancelPlaythroughCheck()
+        guard let choice = variantSelector?.choice, loopStart.isNumeric,
+              let report = Self.loopEnding.withLock(\.self), let duration = loopDuration() else { return }
+        let end = loopStart + duration
+        playthroughCheck = makeTimebaseTimer(fireAt: end - Self.playthroughLead) { [weak self] timer in
+            guard let self, isRunning, playthroughCheck === timer else { return }
+            schedulePlaythroughCheck(loopStart: end)
+            report(self, choice)
+        }
+    }
+
+    func cancelPlaythroughCheck() {
+        cancelTimebaseTimer(playthroughCheck)
+        playthroughCheck = nil
+    }
+
+    /// The current track's loop length, loaded once per track.
+    private func loopDuration() -> CMTime? {
+        if let cached = playthroughLoop, cached.track === videoTrack {
+            return cached.duration
+        }
+        let track = SendableBox(value: videoTrack)
+        let loaded = SendableBox(value: OSAllocatedUnfairLock<CMTime?>(initialState: nil))
+        let done = DispatchSemaphore(value: 0)
+        // Blocks this queue's own thread, like `loadFirstVideoTrackBlocking`.
+        Task {
+            let range = try? await track.value.load(.timeRange)
+            loaded.value.withLock { $0 = range?.duration }
+            done.signal()
+        }
+        done.wait()
+        guard let duration = loaded.value.withLock(\.self), duration.isNumeric, duration > .zero else { return nil }
+        playthroughLoop = (videoTrack, duration)
+        return duration
+    }
+
+    // MARK: - Timebase Timers
+
+    /// A one-shot timer on `queue` that fires when the timebase reaches `fireTime`, so it
+    /// waits out pauses. Nil when it can't be armed. The handler receives the timer.
+    func makeTimebaseTimer(
+        fireAt fireTime: CMTime, handler: @escaping (any DispatchSourceTimer) -> Void,
+    ) -> (any DispatchSourceTimer)? {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.setEventHandler { [weak timer] in
+            if let timer {
+                handler(timer)
+            }
+        }
+        timer.resume()
+        guard let source = timer as? DispatchSource,
+              CMTimebaseAddTimerDispatchSource(timebase, timerSource: source) == noErr else {
+            timer.cancel()
+            return nil
+        }
+        guard CMTimebaseSetTimerDispatchSourceNextFireTime(timebase, timerSource: source, fireTime: fireTime, flags: 0) == noErr else {
+            CMTimebaseRemoveTimerDispatchSource(timebase, timerSource: source)
+            timer.cancel()
+            return nil
+        }
+        return timer
+    }
+
+    func cancelTimebaseTimer(_ timer: (any DispatchSourceTimer)?) {
+        guard let timer else { return }
         if let source = timer as? DispatchSource {
             CMTimebaseRemoveTimerDispatchSource(timebase, timerSource: source)
         }
         timer.cancel()
+    }
+
+    // MARK: - Playback Loop
+
+    func cancelPairRefill() {
+        cancelTimebaseTimer(pairRefill)
+        pairRefill = nil
     }
 
     /// Keep enough frames for decoding without queuing seconds of an appearance that may be retired.
@@ -626,23 +743,11 @@ extension VideoRenderer {
             let minimum = CMTime(value: 1, timescale: frameMatchedTransitions ? 24 : 8)
             reserve = CMTimeMaximum(minimum, CMTimeMultiply(frame, multiplier: 3))
         }
-        guard lastEnqueuedEnd - CMTimebaseGetTime(timebase) >= reserve + reserve else { return false }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.setEventHandler { [weak self] in
-            guard let self, feedGeneration == generation, isRunning, !flushInFlight, !pairFeedSuspended else { return }
-            feedFromCurrentReader()
-        }
-        timer.resume()
-        guard let source = timer as? DispatchSource,
-              CMTimebaseAddTimerDispatchSource(timebase, timerSource: source) == noErr else {
-            timer.cancel()
-            return false
-        }
-        guard CMTimebaseSetTimerDispatchSourceNextFireTime(timebase, timerSource: source, fireTime: lastEnqueuedEnd - reserve, flags: 0) == noErr else {
-            CMTimebaseRemoveTimerDispatchSource(timebase, timerSource: source)
-            timer.cancel()
-            return false
-        }
+        guard lastEnqueuedEnd - CMTimebaseGetTime(timebase) >= reserve + reserve,
+              let timer = makeTimebaseTimer(fireAt: lastEnqueuedEnd - reserve, handler: { [weak self] _ in
+                  guard let self, feedGeneration == generation, isRunning, !flushInFlight, !pairFeedSuspended else { return }
+                  feedFromCurrentReader()
+              }) else { return false }
         pairRefill = timer
         renderer.stopRequestingMediaData()
         return true
@@ -745,7 +850,7 @@ extension VideoRenderer {
         }
     }
 
-    private func sampleEnd(_ sample: CMSampleBuffer) -> CMTime? {
+    func sampleEnd(_ sample: CMSampleBuffer) -> CMTime? {
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard pts.isValid else { return nil }
         let duration = CMSampleBufferGetDuration(sample)

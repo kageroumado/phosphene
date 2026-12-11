@@ -141,6 +141,16 @@
         }
       }
     },
+    "In Order": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按顺序"
+          }
+        }
+      }
+    },
     "Light": {
       "localizations": {
         "zh-Hans": {
@@ -187,6 +197,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "唤醒时"
+          }
+        }
+      }
+    },
+    "Order": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顺序"
           }
         }
       }
@@ -241,6 +261,16 @@
         }
       }
     },
+    "Shuffle": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随机"
+          }
+        }
+      }
+    },
     "Shuffle %@": {
       "localizations": {
         "zh-Hans": {
@@ -287,6 +317,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "每个文件只能包含一条视频轨道，且时间线须完整、未经裁剪。"
+          }
+        }
+      }
+    },
+    "When Video Ends": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "视频结束时"
           }
         }
       }

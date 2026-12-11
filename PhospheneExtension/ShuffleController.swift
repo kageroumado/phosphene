@@ -23,6 +23,8 @@ final class ShuffleController: @unchecked Sendable {
         var active = false
         var pick: String?
         var frequency: ShuffleFrequencyID = .onWakeup
+        var order: ShuffleOrderID = .shuffle
+        var bag = ShuffleBag()
         var lastAdvance: Date?
         /// A scheduled advance fired while the display slept or playback was paused;
         /// applied at the next wake.
@@ -51,10 +53,10 @@ final class ShuffleController: @unchecked Sendable {
         return currentOrNewPick(for: choice)
     }
 
-    /// Called for every acquire. Activates the tile's stream and adopts the frequency the
-    /// host sent in the descriptor's optionValues (nil = keep current, which starts at the
-    /// picker's declared default).
-    func noteAcquire(choice: String?, frequencyID: String?) {
+    /// Called for every acquire. Activates the tile's stream and adopts the frequency and
+    /// order the host sent in the descriptor's optionValues (nil = keep current, which
+    /// starts at the picker's declared default).
+    func noteAcquire(choice: String?, frequencyID: String?, orderID: String?) {
         guard let choice, isShuffleChoice(choice) else {
             // A non-shuffle acquire does not deactivate by itself — another display
             // may still be on shuffle. The acquire records its surface's choice after
@@ -64,12 +66,16 @@ final class ShuffleController: @unchecked Sendable {
             return
         }
         let frequency = frequencyID.flatMap(ShuffleFrequencyID.init(rawValue:))
+        let order = orderID.flatMap(ShuffleOrderID.init(rawValue:))
         let (becameActive, frequencyChanged, advanceForLogin) = withStream(choice) { stream in
             let wasActive = stream.active
             let oldFrequency = stream.frequency
             stream.active = true
             if let frequency {
                 stream.frequency = frequency
+            }
+            if let order {
+                stream.order = order
             }
             // onLogin advances once per extension lifetime, at the first activation
             // (extension launch and login-session start coincide for wallpaper
@@ -81,7 +87,8 @@ final class ShuffleController: @unchecked Sendable {
             return (!wasActive, stream.frequency != oldFrequency, login)
         }
         if becameActive || frequencyChanged {
-            extensionLog("[Shuffle] \(choice) active, frequency=\(withStream(choice, \.frequency).rawValue)")
+            let (frequency, order) = withStream(choice) { ($0.frequency, $0.order) }
+            extensionLog("[Shuffle] \(choice) active, frequency=\(frequency.rawValue), order=\(order.rawValue)")
             armTimerIfNeeded(for: choice)
         }
         if advanceForLogin {
@@ -94,19 +101,7 @@ final class ShuffleController: @unchecked Sendable {
     /// applies to every active one.
     func noteFrequencyChange(_ frequencyID: String?, for choice: String?) {
         guard let frequency = frequencyID.flatMap(ShuffleFrequencyID.init(rawValue:)) else { return }
-        // A change for a tile that can't be resolved applies only when one stream is running.
-        let active = lock.withLock { streams in streams.filter(\.value.active).map(\.key) }
-        let targets: [String] = if let choice, isShuffleChoice(choice) {
-            [choice]
-        } else if active.count == 1 {
-            active
-        } else {
-            []
-        }
-        if targets.isEmpty {
-            extensionLog("[Shuffle] frequency \(frequency.rawValue) for an unknown tile ignored — \(active.count) active")
-        }
-        for choice in targets {
+        for choice in optionTargets(for: choice, describing: "frequency \(frequency.rawValue)") {
             let changed = withStream(choice) { stream in
                 let old = stream.frequency
                 stream.frequency = frequency
@@ -117,6 +112,35 @@ final class ShuffleController: @unchecked Sendable {
                 armTimerIfNeeded(for: choice)
             }
         }
+    }
+
+    /// Same as `noteFrequencyChange`, for the order picker.
+    func noteOrderChange(_ orderID: String?, for choice: String?) {
+        guard let order = orderID.flatMap(ShuffleOrderID.init(rawValue:)) else { return }
+        for choice in optionTargets(for: choice, describing: "order \(order.rawValue)") {
+            let changed = withStream(choice) { stream in
+                let old = stream.order
+                stream.order = order
+                return old != order
+            }
+            if changed {
+                extensionLog("[Shuffle] \(choice) order changed → \(order.rawValue)")
+            }
+        }
+    }
+
+    /// The tiles an option change applies to. A change for a tile that can't be resolved
+    /// applies only when one stream is running.
+    private func optionTargets(for choice: String?, describing change: String) -> [String] {
+        if let choice, isShuffleChoice(choice) {
+            return [choice]
+        }
+        let active = lock.withLock { streams in streams.filter(\.value.active).map(\.key) }
+        guard active.count == 1 else {
+            extensionLog("[Shuffle] \(change) for an unknown tile ignored — \(active.count) active")
+            return []
+        }
+        return active
     }
 
     /// Deactivate each stream no surface shows anymore (the user picked a specific
@@ -139,6 +163,18 @@ final class ShuffleController: @unchecked Sendable {
 
     // MARK: - Advance triggers
 
+    /// A renderer is about to finish a loop of `choice`. Advances the "When Video Ends"
+    /// tile it shows, so every video plays once. Every renderer showing the tile reports;
+    /// the first one moves them all, and the rest then report a pick that is no longer current.
+    func loopEnding(on renderer: VideoRenderer, choice: String) {
+        let tiles = lock.withLock { streams in
+            streams.filter { $0.value.active && $0.value.frequency == .afterEachVideo && $0.value.pick == choice }.map(\.key)
+        }
+        for tile in tiles where SurfaceRegistry.shared.renderers(showing: tile).contains(where: { $0 === renderer }) {
+            queue.async { [self] in advance(tile, reason: "video ended", from: choice) }
+        }
+    }
+
     /// Display woke (or screen unlocked). Applies the onWakeup schedule, flushes a
     /// pending timed advance, and catches up a timed schedule that elapsed during sleep.
     func noteWake() {
@@ -148,7 +184,7 @@ final class ShuffleController: @unchecked Sendable {
                 switch stream.frequency {
                 case .onWakeup:
                     return (choice, "wake")
-                case .onLogin:
+                case .onLogin, .afterEachVideo:
                     return nil
                 default:
                     if stream.pendingAdvance {
@@ -255,7 +291,11 @@ final class ShuffleController: @unchecked Sendable {
 
     /// Pick the tile's next video and retarget every live renderer showing the tile.
     /// The renderers keep their pause state across the switch. Runs on `queue`.
-    private func advance(_ choice: String, reason: String) {
+    /// With `from`, advances only while that is still the pick.
+    private func advance(_ choice: String, reason: String, from expected: String? = nil) {
+        if let expected, withStream(choice, \.pick) != expected {
+            return
+        }
         withStream(choice) { $0.pendingAdvance = false }
         let pool = VideoLibrary.shared.shufflePool(for: choice)
         guard pool.count >= 2 else {
@@ -263,10 +303,13 @@ final class ShuffleController: @unchecked Sendable {
             return
         }
         let current = withStream(choice, \.pick)
-        var next = pool.randomElement() ?? pool[0]
-        if next == current {
-            let index = pool.firstIndex(of: next) ?? 0
-            next = pool[(index + 1) % pool.count]
+        let next: String
+        switch withStream(choice, \.order) {
+        case .sequential:
+            next = current.flatMap(pool.firstIndex(of:)).map { pool[($0 + 1) % pool.count] } ?? pool[0]
+        case .shuffle:
+            var generator = SystemRandomNumberGenerator()
+            next = withStream(choice) { $0.bag.next(after: current, in: pool, using: &generator) } ?? pool[0]
         }
         guard let url = VideoLibrary.shared.videoURL(for: next) else {
             extensionLog("[Shuffle] \(choice) advance failed — no file for \(next)")
@@ -275,9 +318,14 @@ final class ShuffleController: @unchecked Sendable {
         setPick(next, for: choice)
 
         let selector = VideoSourceSelection(choice: next, fallback: url)
-        let renderers = SurfaceRegistry.shared.renderers(showing: choice)
-        for renderer in renderers {
-            renderer.switchVideo(selector: selector)
+        let renderers = SurfaceRegistry.shared.renderersWithLiveness(showing: choice)
+        // A surface waiting out its teardown grace is off screen; cutting spares it a second decode.
+        for (renderer, isLive) in renderers {
+            if isLive {
+                renderer.crossfade(to: selector)
+            } else {
+                renderer.switchVideo(selector: selector)
+            }
         }
         PlaybackStore.post(.shufflePicked(next, choice: choice))
         extensionLog("[Shuffle] \(choice) advanced to \(next) on \(renderers.count) renderer(s) (\(reason))")
