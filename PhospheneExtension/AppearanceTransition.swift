@@ -74,7 +74,29 @@ final nonisolated class AppearanceTransition {
         guard let cover else { return }
         let fade = Fade(start: CACurrentMediaTime(), from: 1, to: 0)
         fade.apply(to: cover)
-        queue.asyncAfter(deadline: .now() + fade.duration, execute: DispatchWorkItem { [weak self, weak cover] in
+        removeCover(cover, after: fade.duration, on: queue)
+    }
+
+    /// Fade the cover out over `duration` with an ease-in-out curve: a dissolve between
+    /// unrelated videos reads better slower and even than the appearance spring.
+    func reveal(on queue: DispatchQueue, over duration: TimeInterval) {
+        guard let cover else { return }
+        let duration = Self.reduceMotion ? 0 : duration
+        Self.updateLayers {
+            cover.opacity = 0
+            guard duration > 0 else { return }
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 1
+            animation.toValue = 0
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            cover.add(animation, forKey: "appearanceOpacity")
+        }
+        removeCover(cover, after: duration, on: queue)
+    }
+
+    private func removeCover(_ cover: CALayer, after delay: TimeInterval, on queue: DispatchQueue) {
+        queue.asyncAfter(deadline: .now() + delay, execute: DispatchWorkItem { [weak self, weak cover] in
             guard let self, let cover, self.cover === cover else { return }
             cancel()
         })

@@ -26,6 +26,10 @@ final class VideoRenderer: @unchecked Sendable {
     let timebase: CMTimebase
     var renderer: AVSampleBufferVideoRenderer
     var spareLayer: AVSampleBufferDisplayLayer?
+    /// The incoming slot of a crossfade between unrelated videos; see `VideoRenderer+Crossfade`.
+    var crossfadeLayer: AVSampleBufferDisplayLayer?
+    var crossfade: Crossfade?
+    var crossfadeGeneration = 0
     var spareFlushInFlight = false
     let queue = DispatchQueue(label: "video-renderer", qos: .userInitiated)
 
@@ -125,11 +129,18 @@ final class VideoRenderer: @unchecked Sendable {
     var flushInFlight = false
     enum SourceChange { case selection, reload }
     var pendingRestart: SourceChange?
+    /// The next restart covers the outgoing frame and dissolves it into the new source.
+    var dissolveNextRestart = false
+    /// A restart covered its outgoing frame; reveal once the new source's first frame is queued.
+    var revealAfterRestart = false
 
     /// Diagnostic: number of remaining feed-loop ticks to log after a restart.
     var feedLogBudget = 0
     var feedGeneration = 0
     var pairRefill: (any DispatchSourceTimer)?
+    /// Fires just before the current loop ends; see `schedulePlaythroughCheck`.
+    var playthroughCheck: (any DispatchSourceTimer)?
+    var playthroughLoop: (track: AVAssetTrack, duration: CMTime)?
 
     // Gapless looping state.
     // ptsOffset accumulates across loops so both DTS and PTS are monotonically increasing.
@@ -186,7 +197,7 @@ final class VideoRenderer: @unchecked Sendable {
         return await VideoRenderer(root: root, media: media)
     }
 
-    private static func makeVideoLayer(in root: CALayer) -> AVSampleBufferDisplayLayer {
+    static func makeVideoLayer(in root: CALayer) -> AVSampleBufferDisplayLayer {
         let layer = AVSampleBufferDisplayLayer()
         layer.videoGravity = .resizeAspectFill
         layer.frame = root.bounds
@@ -517,6 +528,7 @@ final class VideoRenderer: @unchecked Sendable {
         currentReader = reader
         currentOutput = output
         ptsOffset = .zero
+        schedulePlaythroughCheck(loopStart: .zero)
         lastEnqueuedEnd = .zero
         recordSnapshotSource(at: .zero)
         if variantSelector?.pair != nil, let first, first.numSamples == 1, first.duration.isNumeric {
@@ -554,7 +566,7 @@ final class VideoRenderer: @unchecked Sendable {
             guard isRunning else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            for layer in [displayLayer, spareLayer].compactMap(\.self) {
+            for layer in [displayLayer, spareLayer, crossfadeLayer].compactMap(\.self) {
                 layer.frame = CGRect(origin: .zero, size: destSize)
                 layer.contentsScale = scale
             }
@@ -694,6 +706,7 @@ final class VideoRenderer: @unchecked Sendable {
                 defer { ready.resume() }
                 guard isRunning else { return }
                 variantSelector = selector
+                installCrossfadeLayer()
                 guard selector.pair != nil else { return }
                 observeDecoder(renderer)
                 // Register the second slot before the remote context is first hosted.
@@ -724,76 +737,91 @@ final class VideoRenderer: @unchecked Sendable {
     /// order, and rapid switching is last-requested-wins. The only async hop is the
     /// renderer's `flush`, which is serialized and coalesces rapid switches. The pause
     /// state carries over to the new source. Shuffle omits the URL to use the renderer's appearance.
-    func switchVideo(to url: URL? = nil, selector: VideoSourceSelection) {
-        changeSource(to: url, selector: selector, reason: .selection)
+    func switchVideo(to url: URL? = nil, selector: VideoSourceSelection, dissolve: Bool = false) {
+        changeSource(to: url, selector: selector, reason: .selection, dissolve: dissolve)
     }
 
     func reload(to url: URL, selector: VideoSourceSelection) {
         changeSource(to: url, selector: selector, reason: .reload)
     }
 
-    private func changeSource(to requestedURL: URL?, selector: VideoSourceSelection, reason: SourceChange) {
+    private func changeSource(to requestedURL: URL?, selector: VideoSourceSelection, reason: SourceChange, dissolve: Bool = false) {
         queue.async { [self] in
             guard isRunning else { return }
-            let previous = variantSelector
-            variantSelector = selector
-            let sameChoice = previous?.choice == selector.choice && previous?.fallback == selector.fallback
-            let currentFileMatches = openedFile != nil && openedFile == FileIdentity(of: asset.url)
+            changeSourceOnQueue(to: requestedURL, selector: selector, reason: reason, dissolve: dissolve)
+        }
+    }
 
-            if reason == .reload, sameChoice, currentFileMatches, reloadRetainedPair(previous: previous?.pair) {
+    /// `changeSource` for callers already on `queue`, so the change keeps its place in line.
+    func changeSourceOnQueue(to requestedURL: URL?, selector: VideoSourceSelection, reason: SourceChange, dissolve: Bool) {
+        // Only a restart this change starts may dissolve.
+        dissolveNextRestart = dissolve
+        defer { dissolveNextRestart = false }
+        applySourceChange(to: requestedURL, selector: selector, reason: reason)
+    }
+
+    private func applySourceChange(to requestedURL: URL?, selector: VideoSourceSelection, reason: SourceChange) {
+        let previous = variantSelector
+        variantSelector = selector
+        let sameChoice = previous?.choice == selector.choice && previous?.fallback == selector.fallback
+        let currentFileMatches = openedFile != nil && openedFile == FileIdentity(of: asset.url)
+
+        if reason == .reload, sameChoice, currentFileMatches, reloadRetainedPair(previous: previous?.pair) {
+            return
+        }
+
+        cancelAppearanceCut()
+        if reason == .selection || !sameChoice {
+            cancelCrossfade()
+        }
+        failedSource = nil
+        discardNextReader()
+        if let pair = selector.pair {
+            observeDecoder(renderer)
+            let member = reason == .selection ? requestedURL : nil
+            if openPair(pair, selecting: member, reason: reason) {
                 return
             }
+            variantSelector = previous
+            if previous?.pair == nil {
+                removeDecoderObservers()
+            }
+            prepareNextReader()
+            prepareAppearanceCut()
+            return
+        }
 
-            cancelAppearanceCut()
-            failedSource = nil
-            discardNextReader()
-            if let pair = selector.pair {
-                observeDecoder(renderer)
-                let member = reason == .selection ? requestedURL : nil
-                if openPair(pair, selecting: member, reason: reason) {
-                    return
-                }
-                variantSelector = previous
-                if previous?.pair == nil {
-                    removeDecoderObservers()
-                }
-                prepareNextReader()
+        let url = requestedURL ?? selector.fallback
+        if !needsMatchedRecovery, reason == .reload, sameChoice, previous?.pair == nil, currentFileMatches,
+           previous?.fallbackIdentity == selector.fallbackIdentity,
+           let choice = selector.choice, selector.library.hasPlayableVariant(asset.url, for: choice) {
+            prepareNextReader()
+            return
+        }
+        if asset.url == url, currentFileMatches, !flushInFlight, previous?.pair == nil {
+            activePair = nil
+            if isPaused {
+                scheduleDeepPause()
+            }
+            if !renderingSuspended, !isPaused {
+                resumePairFeed()
+            }
+            if needsMatchedRecovery {
                 prepareAppearanceCut()
                 return
             }
-
-            let url = requestedURL ?? selector.fallback
-            if !needsMatchedRecovery, reason == .reload, sameChoice, previous?.pair == nil, currentFileMatches,
-               previous?.fallbackIdentity == selector.fallbackIdentity,
-               let choice = selector.choice, selector.library.hasPlayableVariant(asset.url, for: choice) {
-                prepareNextReader()
-                return
+            prepareNextReader()
+            return
+        }
+        if open(url, pair: nil, reason: reason) {
+            if previous?.pair != nil {
+                discardSpareLayer()
+                removeDecoderObservers()
             }
-            if asset.url == url, currentFileMatches, !flushInFlight, previous?.pair == nil {
-                activePair = nil
-                if isPaused {
-                    scheduleDeepPause()
-                }
-                if !renderingSuspended, !isPaused {
-                    resumePairFeed()
-                }
-                if needsMatchedRecovery {
-                    prepareAppearanceCut()
-                    return
-                }
-                prepareNextReader()
-                return
-            }
-            if open(url, pair: nil, reason: reason) {
-                if previous?.pair != nil {
-                    discardSpareLayer()
-                    removeDecoderObservers()
-                }
-            } else if previous?.pair != nil {
-                variantSelector = previous
-                prepareNextReader()
-                prepareAppearanceCut()
-            }
+        } else if previous?.pair != nil {
+            variantSelector = previous
+            prepareNextReader()
+            prepareAppearanceCut()
         }
     }
 
@@ -836,12 +864,7 @@ final class VideoRenderer: @unchecked Sendable {
     func startSelectedReader() -> (AVAssetReader, AVAssetReaderTrackOutput)? {
         func startReader() -> (AVAssetReader, AVAssetReaderTrackOutput)? {
             guard openedFile == FileIdentity(of: asset.url), activePair?.filesMatch != false,
-                  let reader = try? AVAssetReader(asset: asset) else { return nil }
-            let output = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
-            output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { return nil }
-            reader.add(output)
-            guard reader.startReading() else { return nil }
+                  let (reader, output) = Self.makeReader(for: asset, track: videoTrack), reader.startReading() else { return nil }
             return (reader, output)
         }
         if let result = startReader() {
@@ -949,6 +972,8 @@ final class VideoRenderer: @unchecked Sendable {
             isRunning = false
             setExternalToneMapMode(.automatic)
             cancelPairRefill()
+            cancelPlaythroughCheck()
+            cancelCrossfade()
             cancelAppearanceCut()
             appearanceTransition.cancel()
             cancelRamp()
@@ -957,6 +982,7 @@ final class VideoRenderer: @unchecked Sendable {
             discardSpareLayer()
             removeDecoderObservers()
             displayLayer.removeFromSuperlayer()
+            crossfadeLayer?.removeFromSuperlayer()
         }
     }
 

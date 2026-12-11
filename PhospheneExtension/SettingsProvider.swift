@@ -251,6 +251,7 @@ private func pairThumbnail(_ pair: AppearancePair, owner: URL, counterpart: URL)
 enum ShuffleFrequencyID: String, CaseIterable {
     case onWakeup
     case onLogin
+    case afterEachVideo
     case fiveMinutes
     case fifteenMinutes
     case thirtyMinutes
@@ -261,6 +262,7 @@ enum ShuffleFrequencyID: String, CaseIterable {
         switch self {
         case .onWakeup: String(localized: "On Wake")
         case .onLogin: String(localized: "On Login")
+        case .afterEachVideo: String(localized: "When Video Ends")
         case .fiveMinutes: String(localized: "Every 5 Minutes")
         case .fifteenMinutes: String(localized: "Every 15 Minutes")
         case .thirtyMinutes: String(localized: "Every 30 Minutes")
@@ -272,12 +274,27 @@ enum ShuffleFrequencyID: String, CaseIterable {
     /// Rotation period for the timed frequencies; nil for the event-driven ones.
     var interval: TimeInterval? {
         switch self {
-        case .onWakeup, .onLogin: nil
+        case .onWakeup, .onLogin, .afterEachVideo: nil
         case .fiveMinutes: 5 * 60
         case .fifteenMinutes: 15 * 60
         case .thirtyMinutes: 30 * 60
         case .oneHour: 60 * 60
         case .oneDay: 24 * 60 * 60
+        }
+    }
+}
+
+/// Item ids for the shuffle order picker: walk the pool in collection order, or pick at random.
+enum ShuffleOrderID: String, CaseIterable {
+    case sequential
+    case shuffle
+
+    static let optionID = "shuffleOrder"
+
+    var localizedName: String {
+        switch self {
+        case .sequential: String(localized: "In Order")
+        case .shuffle: String(localized: "Shuffle")
         }
     }
 }
@@ -312,6 +329,14 @@ private func makeShuffleItem(
             ))
         },
     )
+    let orderPicker = MenuPickerOption(
+        id: ShuffleOrderID.optionID,
+        localizedLabel: String(localized: "Order"),
+        defaultValueID: ShuffleOrderID.shuffle.rawValue,
+        items: ShuffleOrderID.allCases.map { order in
+            .item(MenuPickerItem(id: order.rawValue, localizedName: order.localizedName, isDownloaded: true))
+        },
+    )
     return SettingsItem(
         id: choiceID,
         localizedName: name,
@@ -324,7 +349,7 @@ private func makeShuffleItem(
             localizedDescription: description,
             thumbnail: .shuffleImages(urls: thumbnailURLs),
             isDownloaded: true,
-            options: [.picker(frequencyPicker)],
+            options: [.picker(frequencyPicker), .picker(orderPicker)],
         ),
         contentBadge: .video,
         showInTopLevel: true,
