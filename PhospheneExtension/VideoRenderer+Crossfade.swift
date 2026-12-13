@@ -24,10 +24,17 @@ extension VideoRenderer {
     /// How far ahead of the clock the incoming feed queues frames.
     private static let crossfadeFeedLead = CMTime(value: 1, timescale: 2)
 
-    /// Register the crossfade slot. Like the pair slot it must be in place before the
-    /// remote context is first hosted.
+    /// Register the first crossfade slot before the remote context is first hosted, like
+    /// the pair slot. Later slots are made per crossfade and discarded after it.
     func installCrossfadeLayer() {
-        guard crossfadeLayer == nil, let root = displayLayer.superlayer else { return }
+        guard crossfadeLayer == nil else { return }
+        makeCrossfadeLayer()
+    }
+
+    /// A hidden slot under the playing video, set as `crossfadeLayer`.
+    @discardableResult
+    private func makeCrossfadeLayer() -> AVSampleBufferDisplayLayer? {
+        guard let root = displayLayer.superlayer else { return nil }
         let layer = Self.makeVideoLayer(in: root)
         layer.controlTimebase = timebase
         layer.opacity = 0
@@ -38,6 +45,7 @@ extension VideoRenderer {
         CATransaction.commit()
         CATransaction.flush()
         crossfadeLayer = layer
+        return layer
     }
 
     /// Crossfade to `selector`'s video. Where a crossfade can't run, or two decodes would
@@ -55,7 +63,7 @@ extension VideoRenderer {
     private func startCrossfade(to selector: VideoSourceSelection) -> Bool {
         guard hasStarted, !flushInFlight, !renderingSuspended, !isPaused, currentPolicy == .full,
               CMTimebaseGetRate(timebase) > 0,
-              crossfade == nil, let incoming = crossfadeLayer, currentReader != nil,
+              crossfade == nil, let incoming = crossfadeLayer ?? makeCrossfadeLayer(), currentReader != nil,
               selector.pair == nil, variantSelector?.pair == nil, activePair == nil,
               movingAppearance == nil, matchedDissolve == nil, !AppearanceTransition.reduceMotion else { return false }
         let url = selector.variant(for: currentPolicy)
@@ -174,14 +182,12 @@ extension VideoRenderer {
         CATransaction.setDisableActions(true)
         incoming.removeAnimation(forKey: "crossfadeOpacity")
         incoming.zPosition = 0
-        // Opacity alone leaves the idle slot in the composite: once the slots have traded
-        // places it sits above the playing video and the desktop flickers. Hide it outright.
         outgoing.opacity = 0
         outgoing.isHidden = true
         outgoing.zPosition = 0
         CATransaction.commit()
         CATransaction.flush()
-        outgoing.sampleBufferRenderer.flush(removingDisplayedImage: true)
+        discardIdleLayer(outgoing)
 
         if isPaused {
             scheduleDeepPause()
@@ -189,6 +195,21 @@ extension VideoRenderer {
         prepareNextReader()
         feedFromCurrentReader()
         traceLog("  [Renderer #\(debugID)] crossfade finished → \(asset.url.lastPathComponent)")
+    }
+
+    /// Discard the idle slot; the next crossfade makes a new one. The layer keeps its
+    /// decoder for as long as it exists, flushed or out of the tree, so keeping it would
+    /// hold a second decoder per surface between fades.
+    private func discardIdleLayer(_ layer: AVSampleBufferDisplayLayer) {
+        layer.sampleBufferRenderer.flush(removingDisplayedImage: true)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeFromSuperlayer()
+        CATransaction.commit()
+        CATransaction.flush()
+        if crossfadeLayer === layer {
+            crossfadeLayer = nil
+        }
     }
 
     /// Abandon a running crossfade, leaving the outgoing video on screen. Returns the
@@ -208,7 +229,7 @@ extension VideoRenderer {
             incoming.zPosition = 0
             CATransaction.commit()
             CATransaction.flush()
-            incoming.sampleBufferRenderer.flush(removingDisplayedImage: true)
+            discardIdleLayer(incoming)
         }
         traceLog("  [Renderer #\(debugID)] crossfade cancelled")
         return fade.selector
