@@ -646,22 +646,37 @@ extension VideoRenderer {
     /// may start, plus opening the next video, to finish before the loop does.
     static let playthroughLead = CMTime(seconds: dissolveDuration + 0.25, preferredTimescale: 600)
 
+    /// The least time a source plays before the playthrough check may report: a short
+    /// clip loops until it has played this long.
+    static let minimumDwell = CMTime(value: 10, timescale: 1)
+
     /// Called just before a loop of `choice` ends. Set once at launch; nil in tests.
     static let loopEnding = OSAllocatedUnfairLock<(@Sendable (VideoRenderer, String) -> Void)?>(initialState: nil)
 
-    /// Report to `loopEnding` just before each loop of the current source ends, starting
-    /// with the loop that begins at `loopStart`. Call when a source starts on the
-    /// timebase. The timer runs on the timebase, so it waits out pauses.
+    /// Report to `loopEnding` just before a loop of the current source ends: the first
+    /// loop end, counting from `loopStart`, that leaves `minimumDwell` and comes after
+    /// the check's lead from now. Call when a source starts on the timebase. The timer
+    /// runs on the timebase, so it waits out pauses.
     func schedulePlaythroughCheck(loopStart: CMTime) {
         cancelPlaythroughCheck()
         guard let choice = variantSelector?.choice, loopStart.isNumeric,
               let report = Self.loopEnding.withLock(\.self), let duration = loopDuration() else { return }
-        let end = loopStart + duration
+        let end = Self.playthroughLoopEnd(loopStart: loopStart, duration: duration, now: CMTimebaseGetTime(timebase))
         playthroughCheck = makeTimebaseTimer(fireAt: end - Self.playthroughLead) { [weak self] timer in
             guard let self, isRunning, playthroughCheck === timer else { return }
             schedulePlaythroughCheck(loopStart: end)
             report(self, choice)
         }
+    }
+
+    /// The end of the first whole loop from `loopStart` that is at least `minimumDwell`
+    /// in and still `playthroughLead` away at `now`. A crossfade hands off with its new
+    /// source already playing, so without the lead a short clip's check would be due
+    /// at once.
+    static func playthroughLoopEnd(loopStart: CMTime, duration: CMTime, now: CMTime) -> CMTime {
+        let earliest = CMTimeMaximum(loopStart + minimumDwell, now.isNumeric ? now + playthroughLead : loopStart)
+        let loops = max(1, ((earliest - loopStart).seconds / duration.seconds).rounded(.up))
+        return loopStart + CMTimeMultiply(duration, multiplier: Int32(clamping: Int(loops)))
     }
 
     func cancelPlaythroughCheck() {
