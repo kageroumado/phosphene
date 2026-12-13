@@ -119,7 +119,7 @@ final class LibraryStore {
     // MARK: - Rows
 
     private var inUseIDs: Set<String> {
-        Set(manager.prefsService.selections.map { visibleVideoID(for: $0.videoID) })
+        Set(manager.prefsService.selections.map { visibleVideoID(for: $0.shownVideoID) })
     }
 
     /// The videos of the current section that match the search, in sort order.

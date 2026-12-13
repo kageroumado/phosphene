@@ -205,8 +205,10 @@ nonisolated enum WorkshopCatalog {
     }
 
     private static func hasScriptID(_ attributes: Substring) -> Bool {
-        attributes.contains(/(?:^|\s)id\s*=\s*(?:"valve-ssr-data"|'valve-ssr-data'|valve-ssr-data(?=[\s\/]|$))/
-            .ignoresCase())
+        attributes.contains(
+            /(?:^|\s)id\s*=\s*(?:"valve-ssr-data"|'valve-ssr-data'|valve-ssr-data(?=[\s\/]|$))/
+                .ignoresCase(),
+        )
     }
 }
 

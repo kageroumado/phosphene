@@ -156,7 +156,8 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
         // sentinel to the concrete video this surface should render. Surfaces keep
         // the raw choice so re-acquires and switch decisions compare correctly.
         let shuffleFrequency = extractPickerOptionValue("shuffleFrequency", fromRequest: request)
-        ShuffleController.shared.noteAcquire(choice: choiceConfiguration, frequencyID: shuffleFrequency)
+        let shuffleOrder = extractPickerOptionValue(ShuffleOrderID.optionID, fromRequest: request)
+        ShuffleController.shared.noteAcquire(choice: choiceConfiguration, frequencyID: shuffleFrequency, orderID: shuffleOrder)
         let renderChoice = ShuffleController.shared.resolveChoice(choiceConfiguration)
         acquiredAsPreview = isPreview
 
@@ -615,8 +616,12 @@ final class WallpaperXPCHandler: NSObject, WallpaperExtensionXPCProtocol {
 
         // Option edits can travel on the update path; adopt a shuffle-frequency
         // change without waiting for the next acquire.
+        let shuffleTile = key.flatMap { registry.surface(for: $0)?.videoID }
         if let frequency = extractPickerOptionValue("shuffleFrequency", fromRequest: request) {
-            ShuffleController.shared.noteFrequencyChange(frequency, for: key.flatMap { registry.surface(for: $0)?.videoID })
+            ShuffleController.shared.noteFrequencyChange(frequency, for: shuffleTile)
+        }
+        if let order = extractPickerOptionValue(ShuffleOrderID.optionID, fromRequest: request) {
+            ShuffleController.shared.noteOrderChange(order, for: shuffleTile)
         }
         if let key, let raw = extractPickerOptionValue(PairAppearanceMode.optionID, fromRequest: request),
            let appearance = PairAppearanceMode(rawValue: raw) {

@@ -237,7 +237,7 @@ struct VideoInspector: View {
 
     private var usedOn: [String] {
         manager.prefsService.selections.filter {
-            $0.videoID == entry.id || pair?.saved?.contains($0.videoID) == true
+            $0.shownVideoID == entry.id || pair?.saved?.contains($0.shownVideoID) == true
         }.map { selection in
             if let spaceName = selection.spaceName {
                 "\(selection.displayName) · \(spaceName)"

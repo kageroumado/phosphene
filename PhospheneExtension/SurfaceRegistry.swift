@@ -195,6 +195,17 @@ final class SurfaceRegistry: Sendable {
         }
     }
 
+    /// Like `renderers(showing:)`, with whether the agent still holds a WallpaperID for
+    /// each surface. One it invalidated is off screen, waiting out its teardown grace.
+    func renderersWithLiveness(showing videoID: String) -> [(renderer: VideoRenderer, isLive: Bool)] {
+        lock.withLock { contents in
+            let live = Set(contents.keyForWallpaperUUID.values)
+            return contents.surfaces.filter { $0.value.videoID == videoID }.compactMap { key, surface in
+                surface.renderer.map { ($0, live.contains(key)) }
+            }
+        }
+    }
+
     /// Tear down every surface showing a choice that left the library.
     private func removeSurfaces(showing videoID: String) {
         let removed = lock.withLock { contents -> [SurfaceKey: HostedSurface] in

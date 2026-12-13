@@ -33,6 +33,30 @@ nonisolated enum ShuffleKeys {
     }
 }
 
+/// A Shuffle tile's passes: each pass plays every video in the pool once, in random
+/// order, and never opens with the video that closed the previous one.
+nonisolated struct ShuffleBag: Equatable, Sendable {
+    /// The rest of the current pass, next first.
+    private(set) var upcoming: [String] = []
+
+    /// The video to play after `current`. Videos that left the pool are skipped;
+    /// videos that joined it wait for the next pass.
+    mutating func next(after current: String?, in pool: [String], using generator: inout some RandomNumberGenerator) -> String? {
+        let members = Set(pool)
+        upcoming.removeAll { !members.contains($0) }
+        if upcoming.first == current {
+            upcoming.removeFirst()
+        }
+        if upcoming.isEmpty {
+            upcoming = pool.shuffled(using: &generator)
+            if upcoming.count > 1, upcoming[0] == current {
+                upcoming.swapAt(0, Int.random(in: 1 ..< upcoming.count, using: &generator))
+            }
+        }
+        return upcoming.isEmpty ? nil : upcoming.removeFirst()
+    }
+}
+
 /// Identifies one hosted wallpaper surface: a distinct `CAContext` that WallpaperAgent
 /// hosts in one `CALayerHost`. There is one per WallpaperID UUID, i.e. one per Space,
 /// per lock-screen surface, and per Settings preview. A `CAContext` can be hosted in

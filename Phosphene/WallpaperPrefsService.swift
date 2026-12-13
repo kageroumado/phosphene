@@ -13,6 +13,7 @@ final class WallpaperPrefsService {
 
     struct WallpaperSelection: Identifiable, Equatable {
         let id: String // "{displayUUID}" or "{displayUUID}:{spaceUUID}"
+        /// The choice the wallpaper store holds: a library video, or a tile such as Shuffle.
         let videoID: String
         let displayUUID: String
         let displayName: String
@@ -21,6 +22,13 @@ final class WallpaperPrefsService {
         let spaceName: String?
         var videoName: String?
         var videoURL: URL?
+        /// For a choice that isn't one video, the video the extension reports on this display.
+        var playingVideoID: String?
+
+        /// The video on screen.
+        var shownVideoID: String {
+            playingVideoID ?? videoID
+        }
     }
 
     // MARK: - Prefs (app → extension)
@@ -108,6 +116,8 @@ final class WallpaperPrefsService {
     private(set) var isActive = false
     private(set) var currentVideoID: String?
     private(set) var currentVideoName: String?
+    /// The video the extension plays on each display.
+    private var playingVideoIDs: [UInt32: String] = [:]
 
     // MARK: - Private
 
@@ -319,6 +329,10 @@ final class WallpaperPrefsService {
             isActive = state.isActive
             currentVideoID = state.currentVideoID
             currentVideoName = state.currentVideoName
+            let playing = (state.contexts ?? []).compactMap { context in context.videoID.map { (context.displayID, $0) } }
+            playingVideoIDs = Dictionary(playing) { first, _ in first }
+            // A Shuffle tile moves on without the wallpaper store changing.
+            selections = resolvingMetadata(for: selections)
         } catch {
             Log.general.error("Failed to decode extension state file: \(error)")
         }
@@ -395,9 +409,12 @@ final class WallpaperPrefsService {
         let entries = VideoDeploymentService.listEntries()
         let pairs = (try? AppearancePair.read(in: VideoDeploymentService.videosFolderURL)) ?? []
         return selections.map { selection in
-            let entry = entries.first { $0.id == selection.videoID }
             var result = selection
-            result.videoName = pairs.first { $0.contains(selection.videoID) }?.name ?? entry?.name
+            let isVideo = entries.contains { $0.id == selection.videoID } || pairs.contains { $0.contains(selection.videoID) }
+            result.playingVideoID = isVideo ? nil : playingVideoIDs[selection.displayID] ?? currentVideoID
+            let shown = result.shownVideoID
+            let entry = entries.first { $0.id == shown }
+            result.videoName = pairs.first { $0.contains(shown) }?.name ?? entry?.name
             result.videoURL = entry.map(VideoDeploymentService.videoURL(for:))
             return result
         }

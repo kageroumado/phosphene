@@ -67,7 +67,7 @@ struct MenuBarPopoverView: View {
         ZStack {
             if let selection = currentSelection {
                 VideoPreviewCard(
-                    videoID: selection.videoID,
+                    videoID: selection.shownVideoID,
                     videoURL: selection.videoURL,
                     displayID: selection.displayID,
                 )

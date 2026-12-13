@@ -249,8 +249,10 @@ final class VideoLibrary: Sendable {
         var discovered = [VideoEntry]()
         let fm = FileManager.default
         let subdirs = try fm.contentsOfDirectory(at: videosDir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-        let pending = Set(((try? AppearancePair.read(in: videosDir)) ?? []).filter { $0.deletionPending == true }
-            .flatMap { [$0.owner, $0.counterpart] })
+        let pending = Set(
+            ((try? AppearancePair.read(in: videosDir)) ?? []).filter { $0.deletionPending == true }
+                .flatMap { [$0.owner, $0.counterpart] },
+        )
         for dir in subdirs where dir.hasDirectoryPath && !pending.contains(dir.lastPathComponent) {
             let id = dir.lastPathComponent
 
